@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#061026">
+<title>Magic Christmas · 逢宝的圣诞记忆树</title>
+<link rel="icon" href="data:,">
+<link rel="preload" href="./vendor/Caveat.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="./style.css">
+<script src="./album.js"></script>
+</head>
+<body data-mode="loading">
+<audio id="track" src="./christmas.mp3" preload="auto" loop playsinline></audio>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="spark" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="m12 0 1.7 8.2L20 4l-4.2 6.3L24 12l-8.2 1.7L20 20l-6.3-4.2L12 24l-1.7-8.2L4 20l4.2-6.3L0 12l8.2-1.7L4 4l6.3 4.2Z"/></symbol>
+<symbol id="orbit" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="11.7" ry="5.1" transform="rotate(-35 12 12)"/><path d="M4 11A8 8 0 0 1 15 4.6M20 13A8 8 0 0 1 9 19.4"/><path fill="currentColor" stroke="none" d="m12 7 1.35 3.65L17 12l-3.65 1.35L12 17l-1.35-3.65L7 12l3.65-1.35Z"/></symbol>
+<symbol id="tree" viewBox="0 0 24 24"><path d="M12 2 6 10h3l-5 5h4l-5 5h18l-5-5h4l-5-5h3ZM12 20v3"/></symbol>
+<symbol id="album" viewBox="0 0 24 24"><rect x="5" y="3" width="16" height="16" rx="2"/><path d="M2 7v12q0 3 3 3h12M5 15l4-4 3 3 4-5 5 6"/><circle cx="10" cy="7.5" r="1"/></symbol>
+<symbol id="mail" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="15" rx="2.5"/><path d="m3 7 9 7 9-7"/></symbol>
+<symbol id="back" viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></symbol>
+<symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+<symbol id="heart" viewBox="0 0 24 24"><path d="M12 20.5S3.5 15 3.5 8.8A4.8 4.8 0 0 1 12 5.8a4.8 4.8 0 0 1 8.5 3c0 6.2-8.5 11.7-8.5 11.7Z"/></symbol>
+</defs></svg>
+<main id="stage" aria-label="圣诞记忆树，拖动旋转，双击空白切换星河，双指或滚轮缩放"></main>
+<header>
+<div class="brand"><svg><use href="#spark"/></svg>MAGIC CHRISTMAS</div>
+<span id="badge">Compact Mode</span>
+<div class="right"><span id="count"></span><button id="music" aria-label="播放音乐与音效" aria-pressed="false"><i></i><i></i><i></i><i></i><i></i></button></div>
+</header>
+<nav class="glass" id="dock" aria-label="圣诞树操作">
+<button id="expand"><svg><use href="#orbit"/></svg><span>绽放星河</span></button>
+<button id="browse"><svg><use href="#album"/></svg>回忆相册</button>
+<button id="wish"><svg><use href="#mail"/></svg>圣诞祝福</button>
+</nav>
+<section id="viewer" aria-label="回忆相册" aria-hidden="true">
+<figure id="detail"><div class="hs-corners" aria-hidden="true"></div><div class="photo-frame"><img alt="回忆照片" draggable="false"></div><figcaption id="caption"></figcaption></figure>
+<nav class="glass" id="pages"><button id="prev" aria-label="上一张"><svg><use href="#back"/></svg></button><span id="page"></span><button id="next" aria-label="下一张"><svg style="transform:rotate(180deg)"><use href="#back"/></svg></button><button id="exit" aria-label="关闭"><svg><use href="#close"/></svg></button></nav>
+</section>
+<section id="greeting" aria-label="圣诞祝福" aria-hidden="false">
+<div id="postcards"></div>
+<article>
+<div class="flourish" aria-hidden="true"><svg><use href="#spark"/></svg></div>
+<h1><span>人间冬色千万重，</span><span>最喜与你又相逢。</span></h1>
+<p lang="en"><span>Of winter’s thousand shades, </span><span>the dearest is meeting you once more.</span></p>
+</article>
+<button id="leave" aria-label="关闭祝福"><svg><use href="#close"/></svg></button>
+</section>
+<div id="toast" role="status"></div>
+<div id="loading">✦</div>
+<script type="module" src="./app.js"></script>
+</body></html>
