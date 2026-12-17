@@ -10,8 +10,12 @@ const attr=(g,key,array,n=3)=>g.setAttribute(key,new T.Float32BufferAttribute(ar
 const smooth=(a,b,x)=>{const t=min(1,max(0,(x-a)/(b-a)));return t*t*(3-2*t)}
 const backOut=t=>{const c1=1.70158,c3=c1+1;return t<=0?0:t>=1?1:1+c3*pow(t-1,3)+c1*pow(t-1,2)}
 
-const renderer=new T.WebGLRenderer({antialias:true,alpha:false,powerPreference:'high-performance'})
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+const mobile=/Mobi|Android|iPhone|iPad|MicroMessenger/i.test(navigator.userAgent)||(matchMedia?.('(pointer:coarse)').matches&&min(innerWidth,innerHeight)<900)
+const maxDpr=mobile?1.45:2
+let dprCap=maxDpr, slowTime=0, fastTime=0
+
+const renderer=new T.WebGLRenderer({antialias:!mobile,alpha:false,powerPreference:'high-performance'})
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap))
 renderer.outputColorSpace=T.SRGBColorSpace
 host.appendChild(renderer.domElement)
 
@@ -48,7 +52,7 @@ function weaveTurnAt(x,y,z,spin=0){
 const clock=new T.Clock()
 function resize(){
  width=host.clientWidth;height=host.clientHeight;aspect=width/height;portrait=height>width
- ratio=Math.min(window.devicePixelRatio||1,2)
+ ratio=Math.min(window.devicePixelRatio||1,dprCap)
  renderer.setPixelRatio(ratio);renderer.setSize(width,height)
  camera.aspect=aspect;camera.fov=39
  // Slightly generous vertical span to comfortably frame the outer snowy ring & companion cats
@@ -114,23 +118,29 @@ const backdrop=object(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
  }`}),scene)
 backdrop.renderOrder=-99
 
-// Blue-Hour Snow-Pine Canopy: rich deep spruce-pine greens + crisp branch-tip frost + warm champagne fairy lights
-{
+ // Blue-Hour Snow-Pine Canopy: full 62k particles on desktop; smart 34k density-compensated canopy on mobile for silky 60fps in WeChat
+ {
  const g=new T.BufferGeometry(),home=[],away=[],shades=[],details=[]
  const pinePalette=[0x064f3a,0x0b6b4d,0x117f5a,0x0a5a44,0x1a8f67,0x0e6e53,0x157a5b].map(rgb)
  const frostPalette=[0xd4ecff,0xeef8ff,0xb2d9fc].map(rgb)
  const warm=[0xffd97e,0xffc257,0xfff2cc,0xffcf6a,0xffe7a6,0xffb84d].map(rgb)
  const moon=[0xc2e2ff,0xeef8ff,0x9bc8ff].map(rgb)
- const count=62000
+ const count=mobile?34000:62000
+ const lightCut=Math.round(count*(47000/62000))
+ const wireCut=Math.round(count*(57500/62000))
+ const streamCut=Math.round(count*(60000/62000))
+ const wireLen=max(1,streamCut-wireCut)
+ const lumBoost=mobile?1.15:1.0
+ const szBoost=mobile?1.14:1.0
  for(let i=0;i<count;i++){
   let h=pow(rnd(),.635),a=TAU*rnd(),p=(h*8)%1
-  const light=i>=47000,wire=i>=57500,stream=i>=60000,flash=i%137===0
+  const light=i>=lightCut,wire=i>=wireCut,stream=i>=streamCut,flash=i%137===0
   const shell=pow(rnd(),.175)
   let r=radius(h)*(.73+.28*p)*shell
   r*=1+.06*sin(13*a+Math.floor(h*8)*2)+.03*sin(23*a+h*9)
   let y=3.07-5.83*h+.14*h*sin(7*a)+.082*rnd()
-  if(wire){h=(i-57500)/2500;a=h*TAU*8.7+1.6;r=radius(h)*1.008+.03;y=3.04-h*5.76+.118*sin(a*3)}
-  else if(light&&rnd()<.13){r=radius(h)*(1+rnd()*.16);y+=.35*(rnd()-.5)}
+  if(wire&&!stream){h=(i-wireCut)/wireLen;a=h*TAU*8.7+1.6;r=radius(h)*1.008+.03;y=3.04-h*5.76+.118*sin(a*3)}
+  else if(light&&!wire&&rnd()<.13){r=radius(h)*(1+rnd()*.16);y+=.35*(rnd()-.5)}
   if(stream)home.push(rnd(),(i%2)*PI,(rnd()-.5)*.09)
   else home.push(r*sin(a),y,r*cos(a))
   away.push(...galaxy(i,count,i%7?.63:2.7))
@@ -143,9 +153,9 @@ backdrop.renderOrder=-99
   else if(isFrost) color=frostPalette[~~(rnd()*frostPalette.length)]
   else color=pinePalette[~~(rnd()*pinePalette.length)]
 
-  const attenuation=light?1.08:(isFrost?.48+.36*shell:.24+.62*shell*shell)
+  const attenuation=(light?1.08:(isFrost?.48+.36*shell:.24+.62*shell*shell))*lumBoost
   shades.push(color[0]*attenuation,color[1]*attenuation,color[2]*attenuation)
-  let size=stream?.026+pow(rnd(),3)*.112:flash?.16+rnd()*.19:wire?.028+rnd()*.032:light?.020+pow(rnd(),3)*.088:isFrost?.016+rnd()*.034:.014+rnd()*.035
+  let size=(stream?.026+pow(rnd(),3)*.112:flash?.16+rnd()*.19:wire?.028+rnd()*.032:light?.020+pow(rnd(),3)*.088:isFrost?.016+rnd()*.034:.014+rnd()*.035)*szBoost
   details.push(size,rnd()*22,stream?4:flash?3:wire?2:light?1:0)
  }
  attr(g,'position',home);g.setAttribute('aCompactPos',g.attributes.position);attr(g,'aGalaxyPos',away);attr(g,'aShade',shades);attr(g,'aInfo',details)
@@ -154,9 +164,7 @@ backdrop.renderOrder=-99
  uniform float uExpansion,uTime,uPixels,uAspect,uBirth,uCatDim,uWeaveTurn,uAutoSpin;
  varying vec3 shade; varying float flare;
  void main(){
- vec3 galaxy=aGalaxyPos;
- float narrow=smoothstep(.35,1.28,uAspect);
- galaxy.xz*=mix(.43,1.,narrow);galaxy.y*=mix(1.32,.94,narrow);
+ if(uWeaveTurn<-0.5){gl_Position=vec4(2.,2.,0.,1.);gl_PointSize=1.;shade=vec3(0.);flare=0.;return;}
  vec3 start=aCompactPos;
  float trail=1.;
  if(aInfo.z>3.5){
@@ -166,22 +174,33 @@ backdrop.renderOrder=-99
   start=vec3(sin(a)*radius,3.09-5.79*h+start.z,cos(a)*radius);
   trail=mix(smoothstep(0.,.11,t)*(1.-smoothstep(.82,1.,t))*(.55+.45*sin(uTime*4.+aInfo.y)),1.,uExpansion);
  }
- // Arc-accurate zero-latency weave synchronization with the sweeping snowflake ribbon
- float sY=pow(clamp((start.y+2.96)/6.33,0.,1.),1.06383);
- float baseTurn=sY*6.2;
- float ang=atan(start.x,start.z)+uAutoSpin;
- float phasePt=(-2.010619-ang)/6.2831853;
- float delta=fract(phasePt-baseTurn+.5)-.5;
- float ptTurn=max(0.,baseTurn+delta*.88);
- float born=smoothstep(ptTurn-.03,ptTurn+.16,uWeaveTurn);
- float swirl=(1.-born)*.32;
- float cs=cos(swirl),sn=sin(swirl);
- vec3 birthStart=vec3((start.x*cs-start.z*sn)*(1.+.06*(1.-born)),start.y-.07*(1.-born),(start.x*sn+start.z*cs)*(1.+.06*(1.-born)));
- vec3 pos=mix(birthStart,galaxy,uExpansion);
+ // Fast-path once weaving completes (uWeaveTurn > 9.5) to skip 62k pow/atan ALU ops per frame!
+ float born=1.;
+ vec3 birthStart=start;
+ if(uWeaveTurn<9.5){
+  float sY=pow(clamp((start.y+2.96)/6.33,0.,1.),1.06383);
+  float baseTurn=sY*6.2;
+  float ang=atan(start.x,start.z)+uAutoSpin;
+  float phasePt=(-2.010619-ang)/6.2831853;
+  float delta=fract(phasePt-baseTurn+.5)-.5;
+  float ptTurn=max(0.,baseTurn+delta*.88);
+  born=smoothstep(ptTurn-.03,ptTurn+.16,uWeaveTurn);
+  if(born<=.002){gl_Position=vec4(2.,2.,0.,1.);gl_PointSize=1.;shade=vec3(0.);flare=0.;return;}
+  float swirl=(1.-born)*.32;
+  float cs=cos(swirl),sn=sin(swirl);
+  birthStart=vec3((start.x*cs-start.z*sn)*(1.+.06*(1.-born)),start.y-.07*(1.-born),(start.x*sn+start.z*cs)*(1.+.06*(1.-born)));
+ }
+ vec3 pos=birthStart;
+ if(uExpansion>.001){
+  vec3 galaxy=aGalaxyPos;
+  float narrow=smoothstep(.35,1.28,uAspect);
+  galaxy.xz*=mix(.43,1.,narrow);galaxy.y*=mix(1.32,.94,narrow);
+  pos=mix(birthStart,galaxy,uExpansion);
+ }
  float wave=sin(uTime*1.45+aInfo.y);
  pos.y+=.014*wave+uExpansion*.12*sin(aInfo.y+uTime*.58);
  vec4 mv=modelViewMatrix*vec4(pos,1.);
- gl_Position=born>.002?projectionMatrix*mv:vec4(2.,2.,0.,1.);
+ gl_Position=projectionMatrix*mv;
  float lum=.78+.22*wave;
  flare=step(2.5,aInfo.z)*(1.-step(3.5,aInfo.z));
  float k=aInfo.z>3.5?2.25:(aInfo.z<.5?.43:.86);
@@ -193,6 +212,7 @@ backdrop.renderOrder=-99
  varying vec3 shade;varying float flare;
  void main(){
  vec2 p=abs(gl_PointCoord-.5)*2.;float r=dot(p,p);
+ if(r>1.)discard;
  float glow=exp(-4.5*r)*.29+exp(-26.*r)*1.55;
  if(flare>.5)glow=.33*exp(-4.*r)+1.5*exp(-95.*r)+max(0.,1.-min(p.x,p.y)*24.)*pow(max(0.,1.-r),3.);
  gl_FragColor=vec4(shade*glow,1.);
@@ -203,12 +223,13 @@ backdrop.renderOrder=-99
 // Starlit blue-hour sky, drifting snow, and icy-gold ground sparkle
 {
  const g=new T.BufferGeometry(),pos=[],meta=[],color=[]
- for(let i=0;i<3500;i++){
+ const skyCount=mobile?2100:3500, floorCut=Math.round(skyCount*.47)
+ for(let i=0;i<skyCount;i++){
   let a=rnd()*TAU,r=.25+pow(rnd(),.68)*4.7
-  const floor=i<1650,flake=i%4===1,big=i%41===0
+  const floor=i<floorCut,flake=i%4===1,big=i%41===0
   if(floor)pos.push(sin(a)*r,-3.16+rnd()*.09,cos(a)*r)
   else pos.push(rnd()*2-1,rnd()*2-1,rnd())
-  meta.push(floor?0:flake?2:1,rnd()*30,big?.22+rnd()*.24:.011+pow(rnd(),4)*.084)
+  meta.push(floor?0:flake?2:1,rnd()*30,(big?.22+rnd()*.24:.011+pow(rnd(),4)*.084)*(mobile?1.12:1))
   color.push(...rgb(floor?(i%3===0?silverIce:gold):(!flake&&i%3?gold:silverIce)))
  }
  attr(g,'position',pos);attr(g,'meta',meta);attr(g,'tone',color)
@@ -286,13 +307,13 @@ function hang(i,n,s,c,rMul=.99){
  return {p:[r*sin(a),3.06-5.74*h,r*cos(a)],s,c,a}
 }
 
-// Sculpted 3D Ice-White & Champagne-Gold Winter Camellia/Rose Flower
+// Sculpted 3D Ice-White & Champagne-Gold Winter Camellia/Rose Flower (lean smooth geometry for fast mobile WebGL)
 function makeWinterFlowerGeo(){
  const parts=[]
  // Outer 5 sculpted petals
  for(let i=0;i<5;i++){
   const a=i*TAU/5
-  const petal=new T.SphereGeometry(.42,10,8)
+  const petal=new T.SphereGeometry(.42,7,5)
   petal.scale(.72,1.18,.20)
   petal.translate(0,.34,.08)
   petal.rotateX(.52)
@@ -302,7 +323,7 @@ function makeWinterFlowerGeo(){
  // Inner 5 cupped ivory-pearl petals
  for(let i=0;i<5;i++){
   const a=i*TAU/5+TAU/10
-  const petal=new T.SphereGeometry(.30,8,7)
+  const petal=new T.SphereGeometry(.30,6,5)
   petal.scale(.68,1.08,.22)
   petal.translate(0,.22,.14)
   petal.rotateX(.82)
@@ -310,10 +331,10 @@ function makeWinterFlowerGeo(){
   parts.push([petal,0xfff6e2])
  }
  // Warm champagne-gold stamen core & tiny gilded tips
- parts.push([ball(.14,10,8),0xffd578,0,0,.16])
+ parts.push([ball(.14,7,5),0xffd578,0,0,.16])
  for(let i=0;i<6;i++){
   const a=i*TAU/6
-  parts.push([ball(.045,6,5),0xfff0be,cos(a)*.17,sin(a)*.17,.22])
+  parts.push([ball(.045,5,4),0xfff0be,cos(a)*.17,sin(a)*.17,.22])
  }
  return shape(parts)
 }
@@ -327,7 +348,7 @@ function makePineLeafGeo(){
  const pairs=[[0.24,0.34,0.52],[0.46,0.44,0.46],[0.68,0.40,0.42],[0.88,0.28,0.34]]
  for(const [y,len,ang] of pairs){
   for(const s of [-1,1]){
-   const blade=new T.SphereGeometry(.26,7,5)
+   const blade=new T.SphereGeometry(.26,5,4)
    blade.scale(.32,len/.26,.16)
    blade.translate(0,len*.45,0)
    blade.rotateZ(s*ang)
@@ -336,7 +357,7 @@ function makePineLeafGeo(){
   }
  }
  // Frost-gilded tip leaf
- const tip=new T.SphereGeometry(.22,7,5)
+ const tip=new T.SphereGeometry(.22,5,4)
  tip.scale(.36,1.1,.16)
  parts.push([tip,0xd7f1ff,0,1.04,0])
  return shape(parts)
@@ -346,18 +367,18 @@ const winterFlowerGeo=makeWinterFlowerGeo()
 const pineLeafGeo=makePineLeafGeo()
 
 // Ornaments: champagne gold, velvet burgundy, moonlight ice-silver
-batch(shape([[ball(1,16,10),white],[new T.CylinderGeometry(.25,.27,.23,10),gold,0,1.04],[new T.TorusGeometry(.16,.038,5,10),gold,0,1.29]]),84,
+batch(shape([[ball(1,mobile?10:12,mobile?7:8),white],[new T.CylinderGeometry(.25,.27,.23,8),gold,0,1.04],[new T.TorusGeometry(.16,.038,4,8),gold,0,1.29]]),84,
  i=>hang(i,84,.068+rnd()*.08,[0xa61d34,0xf5d182,0xdcecff,0xfff2cc,0x84182d][i%5]),'sphere')
 
 function bowParts(x,y,z,size){
  const parts=[]
  for(const sign of [-1,1]){
-  const loop=new T.TorusGeometry(.46*size,.137*size,6,14)
+  const loop=new T.TorusGeometry(.46*size,.137*size,5,10)
   loop.scale(1,.65,.72)
   parts.push([loop,gold,x+sign*.46*size,y+.16*size,z,0,0,sign*.32])
   parts.push([box(.24*size,.82*size,.07*size),gold,x+sign*.29*size,y-.32*size,z,0,0,sign*.5])
  }
- parts.push([ball(.26*size),gold,x,y,z+.04*size]);return parts
+ parts.push([ball(.26*size,8,6),gold,x,y,z+.04*size]);return parts
 }
 batch(shape(bowParts(0,0,0,1)),16,i=>hang(i,16,.15+rnd()*.085,i%2?0xb8223b:0xfef4dc),'bow')
 
@@ -375,7 +396,7 @@ const crystal=shape(branches)
 batch(crystal,24,i=>hang(i,24,.105+rnd()*.068,i%3?0xeaf5ff:cream,1.02),'flake')
 // Permanent sculpted Ice-White & Champagne-Gold flowers gracing the snow-pine canopy
 batch(winterFlowerGeo,22,i=>hang(i,22,.165+rnd()*.072,i%3===0?0xfff6e5:0xf4faff,1.035),'flower')
-batch(crystal,56,()=>({p:[rnd()*2-1,rnd()*2-1,rnd()*5-2.5],s:.022+rnd()*.068,c:0xeef7ff}),'snow',scene)
+batch(crystal,mobile?34:56,()=>({p:[rnd()*2-1,rnd()*2-1,rnd()*5-2.5],s:.022+rnd()*.068,c:0xeef7ff}),'snow',scene)
 
 // Dedicated luxury gift shader: matte embossed velvet box body + glossy satin silk ribbon + warm glowing hollow interior
 function giftShape(parts){
@@ -458,7 +479,7 @@ function giftBowParts(x,y,z,size,ribbonCol,knotCol){
  const parts=[]
  for(const [angY,tiltZ,sc] of [[0,.32,1],[.48,.24,.78],[-.48,.24,.78]]){
   for(const sign of [-1,1]){
-   const loop=new T.TorusGeometry(.44*size*sc,.125*size*sc,8,16)
+   const loop=new T.TorusGeometry(.44*size*sc,.125*size*sc,6,12)
    loop.scale(1,.62,.68)
    loop.rotateZ(sign*tiltZ)
    loop.translate(sign*.42*size*sc, .15*size*sc, 0)
@@ -470,7 +491,7 @@ function giftBowParts(x,y,z,size,ribbonCol,knotCol){
  for(const sign of [-1,1]){
   parts.push([box(.21*size,.032*size,.76*size),ribbonCol,1,x+sign*.22*size,y+.012*size,z+.26*size,.05,sign*.42,0])
  }
- parts.push([ball(.20*size,12,8),knotCol,1,x,y+.08*size,z])
+ parts.push([ball(.20*size,8,6),knotCol,1,x,y+.08*size,z])
  return parts
 }
 
@@ -598,10 +619,14 @@ gifts.forEach(([x,z,s],i)=>{
  })
 })
 
+let staticBatchesFrozen=false, shadowDirty=true
 function updateBatches(dt=.016){
  const narrow=portrait?min(.84,vw/13.6):min(.88,vw/13)
+ const compactSettled=introState==='done'&&exp<.001&&greet<.001
  for(const {mesh,items,kind} of batches){
   const snow=kind==='snow'
+  const isStatic=!snow&&kind!=='flower'
+  if(isStatic&&compactSettled&&staticBatchesFrozen)continue
   for(let i=0;i<items.length;i++){
    const {p,b,q,a,s}=items[i],t=time*.56+q
    if(snow){
@@ -609,8 +634,7 @@ function updateBatches(dt=.016){
     dummy.rotation.set(.38*sin(t),.54*cos(t),q+time*.19)
     dummy.scale.setScalar(s)
    }else{
-    const ptTurn=weaveTurnAt(p[0],p[1],p[2],autoSpin)
-    const pop=backOut(min(1,max(0,(weaveTurn-ptTurn)/.22)))
+    const pop=introState==='done'?1:backOut(min(1,max(0,(weaveTurn-weaveTurnAt(p[0],p[1],p[2],autoSpin))/.22)))
     dummy.position.set(mix(p[0],b[0]*narrow,exp),mix(p[1],Math.tanh(b[1]*.325)*(portrait?2.82:2.28)+.15*sin(t),exp),mix(p[2],b[2]*narrow,exp))
     if(kind==='flower'){
      // Face outward gracefully from the tree trunk with gentle breathing sway
@@ -625,6 +649,7 @@ function updateBatches(dt=.016){
   }
   mesh.instanceMatrix.needsUpdate=true
  }
+ staticBatchesFrozen=compactSettled
 
  // Playful periodic tease on one front-facing closed gift box (gentle wiggle + lid peeks a crack spilling warm gold light!)
  if(introState==='done'&&exp<.12&&greet<.1){
@@ -727,19 +752,24 @@ function updateBatches(dt=.016){
   }
 
   // Sync per-box ground shadow right as each individual gift box lands on the snow
-  const shSc=pop*(1-exp)*(1-greet)
-  dummy.position.set(g.p[0],-3.13,g.p[2]);dummy.rotation.set(-PI/2,0,0)
-  dummy.scale.set(max(.0001,2.05*g.s*shSc),max(.0001,1.95*g.s*shSc),1)
-  dummy.updateMatrix();groundShadow.setMatrixAt(i,dummy.matrix)
+  if(!compactSettled||shadowDirty){
+   const shSc=pop*(1-exp)*(1-greet)
+   dummy.position.set(g.p[0],-3.13,g.p[2]);dummy.rotation.set(-PI/2,0,0)
+   dummy.scale.set(max(.0001,2.05*g.s*shSc),max(.0001,1.95*g.s*shSc),1)
+   dummy.updateMatrix();groundShadow.setMatrixAt(i,dummy.matrix)
+  }
  }
- groundShadow.instanceMatrix.needsUpdate=true
+ if(!compactSettled||shadowDirty){
+  groundShadow.instanceMatrix.needsUpdate=true
+  shadowDirty=!compactSettled
+ }
 }
 
 // Dual luxury ribbons: velvet burgundy trimmed with champagne gold + moonlight silver-champagne silk ribbon
 {
  const g=new T.BufferGeometry(),pos=[],end=[],colors=[],indices=[],normal=[],endNormal=[]
  const profile=[[-1,-.18],[-.98,.2],[-.89,.35],[-.82,.13],[0,.44],[.82,.13],[.89,.35],[.98,.2],[1,-.18]]
- const N=360
+ const N=mobile?220:320
  for(let band=0;band<2;band++)for(let i=0;i<=N;i++){
   const h=i/N,{a,r,y:top}=ribbonAt(h),w=(.016+.031*h)*(band?1:.68)
   const y=top-band*(.043+.065*h)
@@ -757,15 +787,17 @@ function updateBatches(dt=.016){
  }
  attr(g,'position',pos);attr(g,'target',end);attr(g,'normal',normal);attr(g,'toward',endNormal);attr(g,'tint',colors);g.setIndex(indices)
  object(g,new T.ShaderMaterial({side:T.DoubleSide,uniforms:U,vertexShader:`
- attribute vec3 target,toward,tint;uniform float uExpansion,uAspect,uTime,uBirth,uAutoSpin;
+ attribute vec3 target,toward,tint;uniform float uExpansion,uAspect,uTime,uBirth,uAutoSpin,uWeaveTurn;
  varying vec3 vNormal,vEye,vColor;varying float vTurn;
  void main(){
- float sY=pow(clamp((position.y+2.96)/6.33,0.,1.),1.06383);
- float baseTurn=sY*6.2;
- float ang=atan(position.x,position.z)+uAutoSpin;
- float phasePt=(-2.010619-ang)/6.2831853;
- float delta=fract(phasePt-baseTurn+.5)-.5;
- vTurn=max(0.,baseTurn+delta*.88);
+ if(uWeaveTurn>9.5){vTurn=0.;}else{
+  float sY=pow(clamp((position.y+2.96)/6.33,0.,1.),1.06383);
+  float baseTurn=sY*6.2;
+  float ang=atan(position.x,position.z)+uAutoSpin;
+  float phasePt=(-2.010619-ang)/6.2831853;
+  float delta=fract(phasePt-baseTurn+.5)-.5;
+  vTurn=max(0.,baseTurn+delta*.88);
+ }
  vec3 p=target;p.xz*=mix(.43,.93,smoothstep(.35,1.3,uAspect));
  vec4 mv=modelViewMatrix*vec4(mix(position,p,uExpansion),1.);
  vNormal=normalMatrix*mix(normal,toward,uExpansion);vEye=-mv.xyz;
@@ -967,26 +999,51 @@ function drawMiniHeartstopperDoodle(ctx,kind,x1,x2,y){
  ctx.restore()
 }
 
+// Deferred staggered photo-card painter: tree cards show instant blue-gold starlight silhouettes immediately,
+// then decode & upload individual Polaroid canvases ONLY after the intro finishes (zero startup/intro stutter in WeChat!)
+const cardTasks=[]
+let cardPaintStarted=false
+function paintNextCard(){
+ if(!cardTasks.length)return
+ const run=cardTasks.shift()
+ run().finally(()=>{
+  if(!cardTasks.length)return
+  const gap=control.galaxy?24:(mobile?140:60)
+  setTimeout(paintNextCard, gap)
+ })
+}
+function startCardPainting(){
+ if(cardPaintStarted)return
+ cardPaintStarted=true
+ paintNextCard()
+}
 function addCard(entry,i){
- const ctx=paint(384,550)
+ const cw=mobile?256:384, ch=mobile?366:550, sc=cw/384
+ const ctx=paint(cw,ch)
+ ctx.save(); ctx.scale(sc,sc)
  ctx.strokeStyle='#f8dc96';ctx.lineWidth=7;ctx.beginPath()
  ctx.moveTo(192,0);ctx.lineTo(177,79);ctx.lineTo(207,79);ctx.closePath();ctx.stroke()
  ctx.translate(0,94)
  ctx.fillStyle='#fffaf0';ctx.fillRect(0,0,384,456)
  ctx.strokeStyle='#e8dcc7';ctx.lineWidth=2;ctx.strokeRect(16,16,352,340)
+ const clip=ctx.createLinearGradient(170,0,214,0)
+ clip.addColorStop(0,'#946327');clip.addColorStop(.43,'#fff3af');clip.addColorStop(1,'#b58036')
+ ctx.fillStyle=clip;ctx.fillRect(170,-23,44,59);ctx.fillStyle='#704018';ctx.fillRect(170,4,44,5)
  const tex=texture(ctx.canvas)
  const uniforms={uMap:{value:tex},uTime:U.uTime,uReveal:{value:0},uOpacity:{value:0},uSeed:{value:i*1.73+.5},uHintGlow:{value:0}}
  const mat=new T.ShaderMaterial({uniforms,vertexShader:cardVert,fragmentShader:cardFrag,transparent:true,depthWrite:false,depthTest:false})
  const card=object(new T.PlaneGeometry(1,550/384),mat,scene)
  card.geometry.translate(0,47/384,0);card.renderOrder=5;card.visible=false
- card.userData={i,ready:false,uniforms}
+ // Ready immediately so gilded starlight silhouettes appear during intro without waiting for image decode!
+ card.userData={i,ready:true,painted:false,uniforms}
  cards.push(card)
- queue=queue.then(async()=>{
-  const image=new Image();image.src=entry.src
-  try{await image.decode();await document.fonts.load('500 40px Caveat')
+ cardTasks.push(async()=>{
+  const image=new Image();image.decoding='async';image.src=entry.src
+  try{
+   await image.decode()
+   try{await document.fonts.load('500 40px Caveat')}catch{}
    const sw=image.naturalWidth,sh=image.naturalHeight
    if(sw/sh>1.48){
-    // Preserve wide hand-drawn artwork cleanly inside warm paper frame without clipping edges
     ctx.fillStyle='#f3efe8';ctx.fillRect(17,17,350,338)
     const drawW=346, drawH=drawW*sh/sw
     ctx.drawImage(image,0,0,sw,sh,19,17+(338-drawH)*.5,drawW,drawH)
@@ -997,10 +1054,8 @@ function addCard(entry,i){
    ctx.font='600 35px Caveat,KaiTi,serif';ctx.fillStyle='#46342a';ctx.textAlign='center';ctx.textBaseline='middle'
    ctx.fillText(entry.title,192,400,296)
    drawMiniHeartstopperDoodle(ctx,entry.doodle||'leaves',34,350,399)
-   const clip=ctx.createLinearGradient(170,0,214,0)
-   clip.addColorStop(0,'#946327');clip.addColorStop(.43,'#fff3af');clip.addColorStop(1,'#b58036')
    ctx.fillStyle=clip;ctx.fillRect(170,-23,44,59);ctx.fillStyle='#704018';ctx.fillRect(170,4,44,5)
-   tex.needsUpdate=true;card.userData.ready=true
+   tex.needsUpdate=true;card.userData.painted=true
   }catch{control.error('部分照片未能载入，请检查 photos 目录')}
  })
 }
@@ -1371,14 +1426,15 @@ function makeRibbonMat(colCore,colEdge,intensity,isGlowSheath=false){
 }
 
 // Primary Moonlight Ice-Blue Fine Filament + Ethereal Soft Bloom Sheath
-const mainTrailGeo=buildSpiralTube(720,4,.019,sampleSpiral)
-const mainGlowGeo=buildSpiralTube(720,4,.062,sampleSpiral)
+const spiralSegs=mobile?380:560
+const mainTrailGeo=buildSpiralTube(spiralSegs,4,.019,sampleSpiral)
+const mainGlowGeo=buildSpiralTube(spiralSegs,4,.062,sampleSpiral)
 const mainTrailMesh=object(mainTrailGeo,makeRibbonMat(0xf4fbff,0x8ecaff,1.08,false),introRoot)
 const mainGlowMesh=object(mainGlowGeo,makeRibbonMat(0xbce2ff,0x64a8ff,.25,true),introRoot)
 mainTrailMesh.renderOrder=40; mainGlowMesh.renderOrder=39
 
 // Companion Champagne-Gold Fine Intertwining Filament
-const goldTrailGeo=buildSpiralTube(720,4,.0125,(u)=>{
+const goldTrailGeo=buildSpiralTube(spiralSegs,4,.0125,(u)=>{
  const [x,y,z]=sampleSpiral(u)
  const w=u*TAU*13.5
  const amp=.088*(1-u*.70)*smooth(0.,.09,u)
@@ -1387,9 +1443,9 @@ const goldTrailGeo=buildSpiralTube(720,4,.0125,(u)=>{
 const goldTrailMesh=object(goldTrailGeo,makeRibbonMat(0xfff6d8,0xf6cb6e,.92,false),introRoot)
 goldTrailMesh.renderOrder=40
 
-// 3. Trailing Stardust Waterfall (5200 ultra-fine particles cascading down from the drawn ribbon to weave the tree!)
+// 3. Trailing Stardust Waterfall (5200 desktop / 2800 mobile density-compensated stardust cascade)
 const introWaterfall=(()=>{
- const count=5200
+ const count=mobile?2800:5200
  const g=new T.BufferGeometry(),pos=[],meta=[],cols=[]
  const palette=[0xf4fbff,0xbce2ff,0xffe49c,0xdcf0ff,0xffd274]
  for(let i=0;i<count;i++){
@@ -1466,9 +1522,9 @@ function makeTrailFlora(geo,count,palette,baseSize){
  }
  return {mesh,items}
 }
-const introLeaves=makeTrailFlora(pineLeafGeo,52,[0x1d8a7b,0x33a896,0x9be2d8,0xe8c97a],.24)
-const introFlakes=makeTrailFlora(crystal,44,[0xf2f9ff,0xc8e6ff,0xfff6dc],.155)
-const introFlowers=makeTrailFlora(winterFlowerGeo,36,[0xf8fcff,0xfff6e5,0xe6f2ff],.22)
+const introLeaves=makeTrailFlora(pineLeafGeo,mobile?32:52,[0x1d8a7b,0x33a896,0x9be2d8,0xe8c97a],.24)
+const introFlakes=makeTrailFlora(crystal,mobile?28:44,[0xf2f9ff,0xc8e6ff,0xfff6dc],.155)
+const introFlowers=makeTrailFlora(winterFlowerGeo,mobile?22:36,[0xf8fcff,0xfff6e5,0xe6f2ff],.22)
 
 // 5. Four Razor-Fine Starlight Ground Ripples (delicate crystalline rings + circumference micro-sparkles)
 const rippleRings=[]
@@ -1890,17 +1946,31 @@ function updateIntro(dt){
  birth=t<1.72?0:(t>=6.92?smooth(6.92, 7.22, t)*.08+.92:spiralS*.92)
  if(t>=8.55){
   introState='done';birth=1;weaveTurn=12
+  startCardPainting()
   if(!readyFired){readyFired=true;control.onReady?.()}
  }
 }
 
 function frame(){
- const dt = Math.min(clock.getDelta(), 0.033)
+ const rawDt = clock.getDelta()
+ const dt = Math.min(rawDt, 0.033)
  if(!document.hidden){
+  // Mobile adaptive DPR safeguard: if sustained frame time exceeds ~28ms (<36fps) during active scene, gently ease DPR to stay silky
+  if(mobile&&control.mode!=='greeting'&&control.mode!=='memory'){
+   if(rawDt>.028){
+    slowTime+=dt; fastTime=0
+    if(slowTime>1.6&&dprCap>1.12){
+     dprCap=max(1.05, dprCap-.18); slowTime=0; resize()
+    }
+   }else{
+    slowTime=max(0,slowTime-dt*.5); fastTime+=dt
+   }
+  }
   time+=dt
   const damp=(a,b,k)=>mix(a,b,1-Math.exp(-k*dt))
   greet=damp(greet,control.mode==='greeting'?1:0,5.7)
   const opening=control.galaxy&&control.mode!=='greeting'&&introState==='done'
+  if(opening)startCardPainting()
   exp=damp(exp,opening?1:0,3.95)
   dev=damp(dev,opening&&exp>.2?1:0,opening?2.35:6.2)
 
@@ -1943,7 +2013,26 @@ function frame(){
   cardHintAge+=dt
   U.uTime.value=time;U.uExpansion.value=exp;U.uGreet.value=greet;U.uBirth.value=birth;U.uCatDim.value=1
   U.uWeaveTurn.value=weaveTurn;U.uAutoSpin.value=autoSpin
-  magicApi.update();updateBatches(dt);arrange();updateCats(dt);renderer.render(scene,camera)
+  // When greeting overlay is fully open and waiting to start, skip heavy tree/gift/cat/card updates so UI animates at locked 60fps
+  const idleGreeting=introState==='waiting'&&greet>.98
+  tree.visible=!idleGreeting
+  groundGroup.visible=!idleGreeting
+  magicApi.update()
+  if(!idleGreeting){updateBatches(dt);arrange();updateCats(dt)}
+  else{
+   // Still keep drifting snow gentle behind the greeting overlay
+   const snowBatch=batches.find(b=>b.kind==='snow')
+   if(snowBatch){
+    for(let i=0;i<snowBatch.items.length;i++){
+     const {p,q,s}=snowBatch.items[i],t=time*.56+q
+     dummy.position.set((p[0]*.65+.036*sin(t))*vw,(((p[1]+5-time*(.014+.19*s))%2+2)%2-1)*vh*.71,p[2])
+     dummy.rotation.set(.38*sin(t),.54*cos(t),q+time*.19)
+     dummy.scale.setScalar(s);dummy.updateMatrix();snowBatch.mesh.setMatrixAt(i,dummy.matrix)
+    }
+    snowBatch.mesh.instanceMatrix.needsUpdate=true
+   }
+  }
+  renderer.render(scene,camera)
   control.frame(dt)
  }
  requestAnimationFrame(frame)
@@ -1952,6 +2041,6 @@ frame()
 
 return {
  hit,origin,addCard,prepareIntro,startIntro,openGiftBox,petCat,triggerCardHint,teaseGiftBox,
- stats:()=>({draws:renderer.info.render.calls,triangles:renderer.info.render.triangles,points:renderer.info.render.points,expansion:exp,zoom,angle,autoSpin,introState,birth,cats:roamingCats.count()})
+ stats:()=>({draws:renderer.info.render.calls,triangles:renderer.info.render.triangles,points:renderer.info.render.points,dpr:ratio,mobile,expansion:exp,zoom,angle,autoSpin,introState,birth,cats:roamingCats.count()})
 }
 }

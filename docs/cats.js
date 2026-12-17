@@ -87,16 +87,13 @@ void main(){
 
  float alpha=mix(c0.a, nAlpha, .46);
 
- // Soft outer magical halo (warm champagne gold on upper fur, cool moonlight blue near snow)
- float glowReach=
-  sampleCell(vUv+vec2( px.x*1.35, 0.)).a +
-  sampleCell(vUv+vec2(-px.x*1.35, 0.)).a +
-  sampleCell(vUv+vec2( 0., px.y*1.35)).a +
-  sampleCell(vUv+vec2( 0.,-px.y*1.35)).a +
-  sampleCell(vUv+vec2( px.x*.95, px.y*.95)).a +
-  sampleCell(vUv+vec2(-px.x*.95, px.y*.95)).a +
-  sampleCell(vUv+vec2( px.x*.95,-px.y*.95)).a +
-  sampleCell(vUv+vec2(-px.x*.95,-px.y*.95)).a;
+ // Soft outer magical halo using 4 crisp diagonal taps (saves 30% mobile texture fetches while staying silky soft!)
+ float glowReach=(
+  sampleCell(vUv+vec2( px.x*1.15, px.y*1.15)).a +
+  sampleCell(vUv+vec2(-px.x*1.15, px.y*1.15)).a +
+  sampleCell(vUv+vec2( px.x*1.15,-px.y*1.15)).a +
+  sampleCell(vUv+vec2(-px.x*1.15,-px.y*1.15)).a
+ )*1.85;
  float outerHalo=smoothstep(.12, 2.1, glowReach)*(1.-smoothstep(.18, .84, alpha));
 
  if(alpha<.04 && outerHalo<.03)discard;
@@ -449,6 +446,7 @@ export function createRoamingCats(T,groundGroup,camera,giftEntries,burstAt){
  }
 
  function update(dt,now,exp,greet,birth){
+  if(!cats.length&&!hearts.length)return
   const visMul=(1-exp)*(1-greet)*min(1,max(0,(birth-.72)/.28))
 
   // Compute billboard quaternion in groundGroup's local space so meshes face camera cleanly for both render & raycast

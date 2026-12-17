@@ -52,6 +52,7 @@ const control={
  mode:'compact',galaxy:false,drag:false,speed:0,yaw:0,tilt:0,zoom:1,hiddenCard:-1,
  frame:animate,error:tell,sound:(kind,param)=>effect(kind,param),
  onReady:()=>{
+  if(album.length)setTimeout(()=>warm(0),1200)
   if(control.mode==='compact'&&(!seenTreeHint||!seenGiftHint)){
    cueNextTimer=setTimeout(()=>showCueStep(!seenTreeHint?'tree':'gift'),380)
   }
@@ -574,15 +575,22 @@ function effect(kind,param=0){
 
 async function start(){
  count()
- const cdn='https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.min.js'
- const fallback=()=>import('./vendor/three.module.min.js')
- const local=/^(localhost|127\.0\.0\.1)$/.test(location.hostname)
- const T=local?await fallback():await Promise.race([import(cdn),new Promise((_,fail)=>setTimeout(fail,1600))]).catch(fallback)
+ // Load local self-hosted Three.js directly (avoids 1.6s jsDelivr timeout on mobile WeChat)
+ // and await our tiny 43KB greeting serif WOFF2 fonts so WeChat never flashes default system fonts
+ const [T]=await Promise.all([
+  import('./vendor/three.module.min.js'),
+  Promise.race([
+   Promise.all([
+    document.fonts?.load('500 28px GreetingSerif'),
+    document.fonts?.load('italic 18px GreetingSerif')
+   ]).catch(()=>{}),
+   new Promise(r=>setTimeout(r,750))
+  ])
+ ])
  scene=createScene(T,stage,album,control)
  if(location.search.includes('debug'))window.treeStats=scene.stats
  present()
  $('#loading').style.opacity=0
- if(album.length)warm(0)
 }
 start().catch(err=>{
  console.error(err)

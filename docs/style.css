@@ -1,5 +1,7 @@
-@font-face{font-family:Caveat;src:url(./vendor/Caveat.ttf) format("truetype");font-display:swap}
-:root{color-scheme:dark;--gold:#f3d796;--paper:#f9f4eb;--bottom:max(22px,env(safe-area-inset-bottom));--serif:Georgia,"Times New Roman","Songti SC","STSong","SimSun",serif}
+@font-face{font-family:GreetingSerif;src:url(./vendor/GreetingSerifSC.woff2) format("woff2");font-weight:400 700;font-style:normal;font-display:swap}
+@font-face{font-family:GreetingSerif;src:url(./vendor/GreetingSerifItalic.woff2) format("woff2");font-weight:400 700;font-style:italic;font-display:swap}
+@font-face{font-family:Caveat;src:url(./vendor/Caveat.woff2) format("woff2");font-weight:400 700;font-style:normal;font-display:swap}
+:root{color-scheme:dark;--gold:#f3d796;--paper:#f9f4eb;--bottom:max(22px,env(safe-area-inset-bottom));--serif:"GreetingSerif",Georgia,"Times New Roman","Songti SC","STSong","SimSun",serif}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 html,body,#stage,#viewer,#greeting,#loading{position:fixed;inset:0;width:100%;height:100%;height:100dvh;overflow:hidden;overscroll-behavior:none;touch-action:none;margin:0}
 body{background:radial-gradient(ellipse at 50% 62%,#23386b 0%,#102046 42%,#050c20 86%);color:var(--paper);font:14px system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
@@ -153,7 +155,7 @@ article{
 .flourish svg{width:1em;height:1em;filter:drop-shadow(0 0 9px #ffc368)}
 h1{font:500 min(4.35vw,8.15vh)/1.54 var(--serif);margin:.28em auto .35em;letter-spacing:.115em;text-indent:.6em}
 h1 span{display:block;white-space:nowrap;text-shadow:0 0 21px #ffd88238}
-article p{font:italic min(2.04vw,3.9vh)/1.5 Georgia,"Times New Roman",serif;color:#ffefd3;margin:0 auto;letter-spacing:.023em}
+article p{font:italic min(2.04vw,3.9vh)/1.5 var(--serif);color:#ffefd3;margin:0 auto;letter-spacing:.028em}
 article p span{display:block}
 #leave{position:absolute;bottom:calc(3.5% + env(safe-area-inset-bottom));left:calc(50% - 24px);height:48px;width:48px;padding:0;color:#f9dfaaad}
 #leave svg{height:30px;width:30px;border:1px solid #f8db904d;border-radius:50%;padding:5px;stroke-width:1.3}
@@ -188,6 +190,13 @@ article p span{display:block}
  #dock{width:min(84%,320px)}
  #dock button{font-size:clamp(12px,3.45vw,15px);gap:1.25vw}
  #cue{bottom:calc(var(--bottom) + 60px);font-size:12px;padding:6px 13px 6px 10px}
+}
+/* Eliminate expensive per-frame backdrop-filter & SVG filter readbacks over WebGL in mobile/WeChat WebViews */
+@media(pointer:coarse),(max-width:820px){
+ .glass,#cue{backdrop-filter:none;-webkit-backdrop-filter:none;background:linear-gradient(125deg,#172b58f0,#091533f5)}
+ .stamp{filter:none}
+ .stamp svg{will-change:transform}
+ .hs-doodle{filter:none}
 }
 @media(prefers-reduced-motion:reduce){
  [data-mode=greeting] :is(.stamp,article span,article .flourish,#leave){animation:none}

@@ -5,6 +5,7 @@ HERE=Path(__file__).resolve().parent/'docs'
 os.chdir(HERE)
 
 class Site(SimpleHTTPRequestHandler):
+    extensions_map={**SimpleHTTPRequestHandler.extensions_map,'.woff2':'font/woff2','.webp':'image/webp'}
     def send_head(self):
         p=Path(self.translate_path(self.path)).resolve()
         if p==HERE:
