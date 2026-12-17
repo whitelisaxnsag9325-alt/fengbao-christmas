@@ -7,7 +7,56 @@ function tell(text){
  clearTimeout(notice);notice=setTimeout(()=>$('#toast').style.opacity=0,3000)
 }
 let scene,index=0,lastTap=null,fly=0,flight=null,slide=null,dragX=0,entered=false,fadeTimer=null
-const control={mode:'compact',galaxy:false,drag:false,speed:0,yaw:0,tilt:0,zoom:1,hiddenCard:-1,frame:animate,error:tell,sound:(kind,param)=>effect(kind,param)}
+let cueTimer=null,cueNextTimer=null,cueStage=0,seenTreeHint=false,seenGiftHint=false,didTreeAction=false,didGiftAction=false
+const cueEl=$('#cue')
+const CUE_ICONS={
+ tree:'<svg viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="m12 3 1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7Z"/></svg>',
+ gift:'<svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="10" rx="1.8"/><path d="M3 7.5h18v3H3zM12 7.5V20M12 7.5C9.5 4.2 6.8 5 7.6 6.8c.5 1 2.2.7 4.4.7 2.2 0 3.9.3 4.4-.7.8-1.8-1.9-2.6-4.4.7Z"/></svg>'
+}
+function hideCue(){
+ clearTimeout(cueTimer);clearTimeout(cueNextTimer);cueTimer=cueNextTimer=null
+ cueStage=0
+ cueEl.classList.remove('show')
+ cueEl.setAttribute('aria-hidden','true')
+}
+function showCueStep(kind){
+ clearTimeout(cueTimer);clearTimeout(cueNextTimer);cueTimer=cueNextTimer=null
+ if(control.mode!=='compact')return
+ if(kind==='tree'&&didTreeAction){if(!didGiftAction&&!seenGiftHint)showCueStep('gift');return}
+ if(kind==='gift'&&didGiftAction)return
+ cueStage=kind==='tree'?1:2
+ cueEl.dataset.kind=kind
+ cueEl.querySelector('.cue-ico').innerHTML=CUE_ICONS[kind]
+ cueEl.querySelector('.cue-txt').textContent=kind==='tree'?'双击画面绽放星河 · 轻触卡片开启回忆':'轻触树下礼盒 · 唤醒冬日小惊喜'
+ cueEl.classList.add('show')
+ cueEl.setAttribute('aria-hidden','false')
+ if(kind==='tree'){
+  seenTreeHint=true
+  scene?.triggerCardHint?.()
+  const btn=$('#expand')
+  btn.classList.remove('cue-sheen');void btn.offsetWidth;btn.classList.add('cue-sheen')
+  cueTimer=setTimeout(()=>{
+   cueEl.classList.remove('show')
+   cueEl.setAttribute('aria-hidden','true')
+   if(!didGiftAction&&!seenGiftHint&&control.mode==='compact'){
+    cueNextTimer=setTimeout(()=>showCueStep('gift'),650)
+   }
+  },4600)
+ }else{
+  seenGiftHint=true
+  scene?.teaseGiftBox?.()
+  cueTimer=setTimeout(hideCue,4600)
+ }
+}
+const control={
+ mode:'compact',galaxy:false,drag:false,speed:0,yaw:0,tilt:0,zoom:1,hiddenCard:-1,
+ frame:animate,error:tell,sound:(kind,param)=>effect(kind,param),
+ onReady:()=>{
+  if(control.mode==='compact'&&(!seenTreeHint||!seenGiftHint)){
+   cueNextTimer=setTimeout(()=>showCueStep(!seenTreeHint?'tree':'gift'),380)
+  }
+ }
+}
 const count=()=>$('#count').textContent=album.length+' memor'+(album.length===1?'y':'ies')
 const detail=$('#detail'),viewer=$('#viewer'),stage=$('#stage')
 function mode(name){
@@ -22,8 +71,13 @@ function mode(name){
 }
 function toggle(){
  control.galaxy=!control.galaxy
+ if(control.galaxy){didTreeAction=true;if(cueStage===1)hideCue()}
  effect(control.galaxy?'open':'close')
  mode(control.galaxy?'galaxy':'compact')
+ if(!control.galaxy&&!didGiftAction&&!seenGiftHint){
+  clearTimeout(cueNextTimer)
+  cueNextTimer=setTimeout(()=>showCueStep('gift'),900)
+ }
 }
 $('#expand').onclick=toggle
 // Keep a three-photo decoding window. A late load can never replace a newer selection.
@@ -142,6 +196,7 @@ async function showPage(i,dir=0){
 }
 function openMemory(i){
  if(!album.length||!scene)return
+ didTreeAction=true;hideCue()
  detail.hidden=true;$('#page').textContent='…'
  mode('memory');flight=null;slide=null;dragX=0
  showPage(i)
@@ -150,6 +205,7 @@ function openGift(i){
  if(!scene)return
  const res=scene.openGiftBox(i)
  if(!res)return
+ didGiftAction=true;if(cueStage===2)hideCue()
  effect(res.kind==='peek'?'peek':'gift')
 }
 function petCat(catRef){
@@ -204,7 +260,6 @@ function animate(dt){
  detail.style.transform='translate(-50%,-50%) translate3d('+(o.x*f+shift)+'px,'+(o.y+innerHeight*.01)*f+'px,0) rotate('+(o.r*f+shift*.00029)+'rad) scale('+scale+')'
  detail.style.opacity=control.galaxy?1:clamp(fly*1.65,0,1)
 }
-$('#browse').onclick=()=>openMemory(index)
 $('#prev').onclick=()=>step(-1);$('#next').onclick=()=>step(1);$('#exit').onclick=close
 let swipe=null
 viewer.onpointerdown=e=>{
@@ -288,6 +343,7 @@ function layoutStamps(){
  $('#postcards').innerHTML=motifs.map((icon,i)=>`<div class="stamp" style="--x:${x[i]}%;--y:${y[i]}%;--r:${[-13,9,-7,12,-8,11][i]}deg;--d:-${i}s;--arrival:${.18+Math.abs(i-2.5)*.16}s"><svg viewBox="0 0 100 126" fill="none" stroke="currentColor" stroke-width="1.5" style="color:#f4d58e"><rect x="1" y="1" width="98" height="124" rx="4" fill="${['#112247','#5b1e31','#1a315e'][i%3]}"/><rect x="6" y="6" width="88" height="114" rx="2" stroke-width=".7"/><path d="M6 17q11 0 11-11M83 6q0 11 11 11M6 109q11 0 11 11M94 109q-11 0-11 11"/>${icon}<path d="M16 32h6m-3-3v6M75 101h6m-3-3v6M73 23h8m-4-4v8M17 80h4m-2-2v4"/><text x="50" y="114" text-anchor="middle" font-family="Caveat" font-size="11" stroke="none" fill="currentColor">${['Christmas','Joy','For you','Winter','Wishes','Home'][i]}</text></svg></div>`).join('')
 }
 function present(){
+ hideCue()
  layoutStamps()
  scene?.prepareIntro?.()
  mode('greeting')

@@ -27,8 +27,9 @@ let width,height,portrait,distance,vh,vw,aspect,ratio,zoom=1,exp=0,dev=0,greet=0
 const U={uExpansion:{value:0},uTime:{value:0},uPixels:{value:1},uGreet:{value:0},uAspect:{value:1},uBirth:{value:0},uCatDim:{value:1},uWeaveTurn:{value:-1},uAutoSpin:{value:0}}
 const SPIRAL_TURNS=6.2, SPIRAL_A0=-PI*.64
 let introState='waiting',introTime=0,birth=0,weaveTurn=-1
-let tap1Fired=false,tap2Fired=false,spiralFired=false,spiralMidFired=false,bloomFired=false
+let tap1Fired=false,tap2Fired=false,spiralFired=false,spiralMidFired=false,bloomFired=false,readyFired=false
 let ringWave3Fired=false,ringWave4Fired=false
+let cardHintAge=99, giftTeaseIdx=-1, giftTeaseAge=99, nextGiftTeaseAt=3.2, hasOpenedAnyGift=false
 const rippleAges=[5,5,5,5]
 const rippleOrigins=[[0,0],[0,0],[0,0],[0,0]]
 
@@ -376,33 +377,197 @@ batch(crystal,24,i=>hang(i,24,.105+rnd()*.068,i%3?0xeaf5ff:cream,1.02),'flake')
 batch(winterFlowerGeo,22,i=>hang(i,22,.165+rnd()*.072,i%3===0?0xfff6e5:0xf4faff,1.035),'flower')
 batch(crystal,56,()=>({p:[rnd()*2-1,rnd()*2-1,rnd()*5-2.5],s:.022+rnd()*.068,c:0xeef7ff}),'snow',scene)
 
-const metalSingle=new T.ShaderMaterial({uniforms:U,side:T.DoubleSide,vertexShader:`
- attribute vec3 tint;
- varying vec3 vNormal,vEye,vColor;
- void main(){
- vec4 p=modelViewMatrix*vec4(position,1.);
- vNormal=normalMatrix*normal;vEye=-p.xyz;vColor=tint;
- gl_Position=projectionMatrix*p;}`,fragmentShader:metalCode})
+// Dedicated luxury gift shader: matte embossed velvet box body + glossy satin silk ribbon + warm glowing hollow interior
+function giftShape(parts){
+ const pos=[],norm=[],tint=[],mtype=[]
+ for(const [geo,c,mt=0,x=0,y=0,z=0,rx=0,ry=0,rz=0] of parts){
+  const g=geo.index?geo.toNonIndexed():geo.clone()
+  g.rotateX(rx).rotateY(ry).rotateZ(rz).translate(x,y,z)
+  pos.push(...g.attributes.position.array);norm.push(...g.attributes.normal.array)
+  const col=rgb(c)
+  for(let i=0;i<g.attributes.position.count;i++){tint.push(...col);mtype.push(mt)}
+ }
+ const g=new T.BufferGeometry()
+ attr(g,'position',pos);attr(g,'normal',norm);attr(g,'tint',tint);attr(g,'aMatType',mtype,1)
+ return g
+}
 
-// Hinged interactive gift boxes resting steadily on groundGroup (independent of tree auto-spin!)
+function makeGiftMat(){
+ return new T.ShaderMaterial({
+  uniforms:{...U, uOpenGlow:{value:0}},
+  side:T.DoubleSide,
+  vertexShader:`
+   attribute vec3 tint;
+   attribute float aMatType;
+   varying vec3 vNormal,vEye,vColor,vLocal;
+   varying float vMat;
+   void main(){
+    vLocal=position;
+    vMat=aMatType;
+    vec4 p=modelViewMatrix*vec4(position,1.);
+    vNormal=normalMatrix*normal;
+    vEye=-p.xyz;
+    vColor=tint;
+    gl_Position=projectionMatrix*p;
+   }`,
+  fragmentShader:`
+   varying vec3 vNormal,vEye,vColor,vLocal;
+   varying float vMat;
+   uniform float uTime,uCatDim,uOpenGlow;
+   void main(){
+    vec3 n=normalize(vNormal);if(!gl_FrontFacing)n=-n;
+    vec3 e=normalize(vEye), r=reflect(-e,n);
+    float ndote=abs(dot(n,e));
+    float fres=pow(1.-ndote, 2.6);
+    float diff=.50+.30*n.y-.10*n.x+.14*n.z;
+    vec3 col;
+    if(vMat<.5){
+     // Matte velvet / embossed fine damask wrapping paper with tactile micro-weave & lush velvet sheen
+     float weave=sin((vLocal.x+vLocal.z)*44.+vLocal.y*44.)*sin((vLocal.x-vLocal.z)*44.-vLocal.y*44.);
+     float grain=.955+.045*weave;
+     float ao=.82+.18*smoothstep(-.42,.34,vLocal.y);
+     float velvetSheen=pow(1.-ndote, 2.1)*.42;
+     float softSpec=pow(max(0.,dot(r,normalize(vec3(-.45,.72,.52)))), 14.)*.18;
+     vec3 sheenCol=mix(vec3(.78,.88,1.), vec3(1.,.90,.70), .52);
+     col=vColor*grain*ao*(diff+.14)+sheenCol*velvetSheen*mix(vColor,vec3(1.),.38)+vec3(1.,.93,.80)*softSpec;
+    }else if(vMat<1.5){
+     // Glossy metallic satin ribbon & champagne-gold foil rim trim
+     float band=.24*exp(-14.*abs(r.y+.10))+.42*smoothstep(.12,.88,r.y);
+     float s1=max(0.,dot(r,normalize(vec3(-.52,.68,.52))));
+     float spec=pow(s1,20.)*.58+pow(s1,110.)*.95;
+     float strip=.72*pow(max(0.,dot(r,normalize(vec3(.92,.30,-.10)))),26.);
+     col=vColor*(diff+band+.18*fres)+vec3(1.,.92,.72)*(spec+strip+.26*fres)+vec3(.72,.86,1.)*fres*.18;
+    }else if(vMat<2.5){
+     // Deep plush velvet interior cavity walls — catches warm golden fairy light when opened!
+     float cavityDepth=smoothstep(-.36,.36,vLocal.y);
+     float innerBounce=(.18+.82*(1.-cavityDepth))*uOpenGlow;
+     col=vColor*(.32+.28*cavityDepth)+vec3(1.,.78,.42)*innerBounce*.92;
+    }else{
+     // Warm golden inner cushion lining at bottom of hollow box
+     float rad=length(vLocal.xz);
+     float glow=exp(-rad*rad*4.2)*(.42+1.25*uOpenGlow);
+     col=vColor*.48+vec3(1.,.86,.56)*glow;
+    }
+    gl_FragColor=vec4(col*uCatDim, 1.);
+   }`
+ })
+}
+
+// Sculpted 4-loop satin bow for luxury gift lids (matType=1 for glossy satin sheen)
+function giftBowParts(x,y,z,size,ribbonCol,knotCol){
+ const parts=[]
+ for(const [angY,tiltZ,sc] of [[0,.32,1],[.48,.24,.78],[-.48,.24,.78]]){
+  for(const sign of [-1,1]){
+   const loop=new T.TorusGeometry(.44*size*sc,.125*size*sc,8,16)
+   loop.scale(1,.62,.68)
+   loop.rotateZ(sign*tiltZ)
+   loop.translate(sign*.42*size*sc, .15*size*sc, 0)
+   loop.rotateY(angY)
+   parts.push([loop,ribbonCol,1,x,y,z])
+  }
+ }
+ // Flowing ribbon tails resting lightly on lid top
+ for(const sign of [-1,1]){
+  parts.push([box(.21*size,.032*size,.76*size),ribbonCol,1,x+sign*.22*size,y+.012*size,z+.26*size,.05,sign*.42,0])
+ }
+ parts.push([ball(.20*size,12,8),knotCol,1,x,y+.08*size,z])
+ return parts
+}
+
+// Hinged truly hollow luxury gift boxes resting steadily on groundGroup (appear AFTER tree finishes!)
 const gifts=[[-1.96,.53,.67],[-1.35,1.12,.53],[-.86,.32,.89],[-.27,1.32,.45],[.26,.58,.68],[.89,1.11,.57],[1.55,.53,.82],[2.08,.89,.46],[-1.56,-1,.73],[1,-1.46,.64],[0,-1.38,.57]]
-// Blue-hour luxury gift palette: velvet burgundy + champagne gold, cream champagne + burgundy, midnight navy + champagne gold
-const giftColors=[0x8e1c33,0xf2e1bc,0x193466]
-const giftGeos=giftColors.map((color,j)=>{
- const ribbon=j===1?0x9e1b32:0xf5cf7e
- const bodyGeo=shape([[box(1,.78,1),color,0,-.035],[box(.137,.81,1.06),ribbon,0,-.03],[box(1.06,.81,.137),ribbon,0,-.03]])
- const lidGeo=shape([[box(1.065,.19,1.065),color,0,.04,.53],[box(.137,.22,1.08),ribbon,0,.045,.53],[box(1.08,.22,.137),ribbon,0,.045,.53],...bowParts(0,.17,.53,.34)])
- return {bodyGeo,lidGeo}
+// Order gifts smoothly around the snowy base for staggered post-tree drop arrival
+const giftDropOrder=gifts.map(([x,z],i)=>({i,a:Math.atan2(x,z)})).sort((a,b)=>a.a-b.a).reduce((acc,o,rank)=>{acc[o.i]=rank;return acc},[])
+// Luxury velvet palettes: [velvetOuter, satinRibbon, innerVelvet, goldTrim]
+const giftThemes=[
+ [0x7e162c, 0xf2cb77, 0x3b0c18, 0xf7da94], // Velvet Burgundy + Champagne Gold Satin
+ [0xece0c8, 0x991932, 0x5c4738, 0xf2cb77], // Warm Ivory Cashmere + Velvet Burgundy Satin
+ [0x152c59, 0xf2cb77, 0x0b1733, 0xf7da94], // Midnight Sapphire Velvet + Champagne Gold Satin
+]
+const giftGeos=giftThemes.map(([outerCol,ribbonCol,innerCol,trimCol])=>{
+ // 100% HOLLOW BOX BODY: y in [-0.42, +0.36], outer 1.00x1.00, wall thickness 0.068, open top cavity!
+ const W=1.0, H=.78, T=.068, yBot=-.42, yTop=.36, yMid=(yBot+yTop)*.5
+ const innerW=W-T*2, wallH=H-.07, wallY=yBot+.07+wallH*.5
+ const bodyParts=[
+  // Solid base slab & warm glowing inner cushion floor
+  [box(W,.07,W), outerCol, 0, 0, yBot+.035, 0],
+  [box(innerW-.008,.018,innerW-.008), 0xffe4a8, 3, 0, yBot+.079, 0],
+  // 4 outer velvet walls forming the true hollow cavity
+  [box(W,wallH,T), outerCol, 0, 0, wallY,  W*.5-T*.5],
+  [box(W,wallH,T), outerCol, 0, 0, wallY, -W*.5+T*.5],
+  [box(T,wallH,innerW), outerCol, 0, -W*.5+T*.5, wallY, 0],
+  [box(T,wallH,innerW), outerCol, 0,  W*.5-T*.5, wallY, 0],
+  // 4 dark plush inner velvet lining faces inside the cavity
+  [box(innerW-.004,wallH-.01,.012), innerCol, 2, 0, wallY,  innerW*.5-.006],
+  [box(innerW-.004,wallH-.01,.012), innerCol, 2, 0, wallY, -innerW*.5+.006],
+  [box(.012,wallH-.01,innerW-.004), innerCol, 2, -innerW*.5+.006, wallY, 0],
+  [box(.012,wallH-.01,innerW-.004), innerCol, 2,  innerW*.5-.006, wallY, 0],
+  // Crisp gold-foil rim trim around all 4 open top edges
+  [box(W+.008,.020,T+.008), trimCol, 1, 0, yTop+.004,  W*.5-T*.5],
+  [box(W+.008,.020,T+.008), trimCol, 1, 0, yTop+.004, -W*.5+T*.5],
+  [box(T+.008,.020,innerW), trimCol, 1, -W*.5+T*.5, yTop+.004, 0],
+  [box(T+.008,.020,innerW), trimCol, 1,  W*.5-T*.5, yTop+.004, 0],
+  // 4 satin silk ribbons strictly wrapping the OUTSIDE walls (never crossing the hollow open top!)
+  [box(.145,H-.01,.018), ribbonCol, 1, 0, yMid,  W*.5+.009],
+  [box(.145,H-.01,.018), ribbonCol, 1, 0, yMid, -W*.5-.009],
+  [box(.018,H-.01,.145), ribbonCol, 1, -W*.5-.009, yMid, 0],
+  [box(.018,H-.01,.145), ribbonCol, 1,  W*.5+.009, yMid, 0],
+  // Fine gold base piping on box bottom corners
+  [box(W+.012,.024,W+.012), trimCol, 1, 0, yBot+.012, 0],
+ ]
+
+ // HOLLOW OVERHANGING LID built relative to exact rear-top outer hinge pivot (0, yTop=+0.36, z=-0.54)!
+ // Lid center sits at z = +0.54 in lidPivot space; roof spans y in [0, +0.048], hollow skirts drop to y = -0.165
+ const L=1.08, skirtH=.165, skirtT=.040, roofH=.046, lz=L*.5
+ const lidParts=[
+  // Outer velvet roof panel + dark plush underside ceiling
+  [box(L,roofH,L), outerCol, 0, 0, roofH*.5, lz],
+  [box(L-skirtT*2,.012,L-skirtT*2), innerCol, 2, 0, -.004, lz],
+  // 4 hollow overhanging lid skirts (front, back, left, right)
+  [box(L,skirtH,skirtT), outerCol, 0, 0, -skirtH*.5, lz+L*.5-skirtT*.5],
+  [box(L,skirtH,skirtT), outerCol, 0, 0, -skirtH*.5, lz-L*.5+skirtT*.5],
+  [box(skirtT,skirtH,L-skirtT*2), outerCol, 0, -L*.5+skirtT*.5, -skirtH*.5, lz],
+  [box(skirtT,skirtH,L-skirtT*2), outerCol, 0,  L*.5-skirtT*.5, -skirtH*.5, lz],
+  // Subtle gold hairline along lower lid rim
+  [box(L+.008,.016,skirtT+.008), trimCol, 1, 0, -skirtH+.008, lz+L*.5-skirtT*.5],
+  [box(L+.008,.016,skirtT+.008), trimCol, 1, 0, -skirtH+.008, lz-L*.5+skirtT*.5],
+  [box(skirtT+.008,.016,L-skirtT*2), trimCol, 1, -L*.5+skirtT*.5, -skirtH+.008, lz],
+  [box(skirtT+.008,.016,L-skirtT*2), trimCol, 1,  L*.5-skirtT*.5, -skirtH+.008, lz],
+  // Crossed satin silk ribbons across lid top & outer skirts
+  [box(.148,.018,L+.024), ribbonCol, 1, 0, roofH+.009, lz],
+  [box(L+.024,.018,.148), ribbonCol, 1, 0, roofH+.009, lz],
+  [box(.148,skirtH+.02,.018), ribbonCol, 1, 0, -skirtH*.5+.01, lz+L*.5+.009],
+  [box(.148,skirtH+.02,.018), ribbonCol, 1, 0, -skirtH*.5+.01, lz-L*.5-.009],
+  [box(.018,skirtH+.02,.148), ribbonCol, 1, -L*.5-.009, -skirtH*.5+.01, lz],
+  [box(.018,skirtH+.02,.148), ribbonCol, 1,  L*.5+.009, -skirtH*.5+.01, lz],
+  // Sculpted 4-loop luxury satin bow crowning the lid
+  ...giftBowParts(0, roofH+.02, lz, .36, ribbonCol, trimCol),
+ ]
+ return {bodyGeo:giftShape(bodyParts), lidGeo:giftShape(lidParts)}
 })
 
-const beaconTex=(()=>{
+// Soft warm champagne-gold interior magic spill texture (only lights up on tease crack or open!)
+const innerGlowTex=(()=>{
  const c=document.createElement('canvas');c.width=128;c.height=128
  const ctx=c.getContext('2d');ctx.translate(64,64)
- const g=ctx.createRadialGradient(0,0,0,0,0,58)
- g.addColorStop(0,'#fffde8');g.addColorStop(.26,'#ffe096cc');g.addColorStop(.62,'#9bc7ff2e');g.addColorStop(1,'#9bc7ff00')
+ const g=ctx.createRadialGradient(0,0,0,0,0,62)
+ g.addColorStop(0,'#fffbe8ff')
+ g.addColorStop(.28,'#ffe08ce6')
+ g.addColorStop(.60,'#ffb84d52')
+ g.addColorStop(1,'#9bc7ff00')
  ctx.fillStyle=g;ctx.fillRect(-64,-64,128,128)
- ctx.fillStyle='#fffbe8';ctx.beginPath()
- for(let i=0;i<8;i++){const a=i*PI/4,r=i%2?7:42;if(!i)ctx.moveTo(cos(a)*r,sin(a)*r);else ctx.lineTo(cos(a)*r,sin(a)*r)}
+ const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;return t
+})()
+
+// Delicate starlight glint for the playfully teasing gift box crack (no permanent cluttered beacons!)
+const peekSparkTex=(()=>{
+ const c=document.createElement('canvas');c.width=128;c.height=128
+ const ctx=c.getContext('2d');ctx.translate(64,64)
+ const g=ctx.createRadialGradient(0,0,0,0,0,54)
+ g.addColorStop(0,'#fffef4');g.addColorStop(.22,'#ffe49ccc');g.addColorStop(.55,'#98d0ff38');g.addColorStop(1,'#98d0ff00')
+ ctx.fillStyle=g;ctx.fillRect(-64,-64,128,128)
+ ctx.fillStyle='#fffdf0';ctx.beginPath()
+ for(let i=0;i<8;i++){const a=i*PI/4,r=i%2?4.5:46;if(!i)ctx.moveTo(cos(a)*r,sin(a)*r);else ctx.lineTo(cos(a)*r,sin(a)*r)}
  ctx.closePath();ctx.fill()
  const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;return t
 })()
@@ -410,23 +575,30 @@ const beaconTex=(()=>{
 const giftEntries=[],giftHits=[]
 gifts.forEach(([x,z,s],i)=>{
  const {bodyGeo,lidGeo}=giftGeos[i%3]
+ const mat=makeGiftMat()
  const group=new T.Group();groundGroup.add(group)
- group.add(new T.Mesh(bodyGeo,metalSingle))
- const lidPivot=new T.Group();lidPivot.position.set(0,.34,-.53);group.add(lidPivot)
- lidPivot.add(new T.Mesh(lidGeo,metalSingle))
- const perch=new T.Object3D();perch.position.set(0,.32,.04);group.add(perch)
+ group.add(new T.Mesh(bodyGeo,mat))
+ // Pivot at exact rear-top outer rim edge (0, +0.36, -0.54)
+ const lidPivot=new T.Group();lidPivot.position.set(0,.36,-.54);group.add(lidPivot)
+ lidPivot.add(new T.Mesh(lidGeo,mat))
+ // Cat perch nestled cleanly inside the hollow box cavity!
+ const perch=new T.Object3D();perch.position.set(0,.16,.02);group.add(perch)
  const hitMesh=new T.Mesh(new T.BoxGeometry(1.32,1.26,1.32),new T.MeshBasicMaterial({visible:false}))
  hitMesh.position.y=.08;hitMesh.userData={giftIndex:i};group.add(hitMesh);giftHits.push(hitMesh)
- const beacon=new T.Sprite(new T.SpriteMaterial({map:beaconTex,transparent:true,blending:T.AdditiveBlending,depthWrite:false}))
- beacon.position.set(0,.98,0);beacon.scale.setScalar(.54);group.add(beacon)
+ // Warm golden glow peeking out from inside the hollow box
+ const innerGlow=new T.Sprite(new T.SpriteMaterial({map:innerGlowTex,transparent:true,blending:T.AdditiveBlending,depthWrite:false}))
+ innerGlow.position.set(0,.34,0);innerGlow.scale.setScalar(1.05);innerGlow.visible=false;innerGlow.renderOrder=16;group.add(innerGlow)
+ // Delicate starlight glint emerging right above the front crack when this box playfully teases
+ const peekSpark=new T.Sprite(new T.SpriteMaterial({map:peekSparkTex,transparent:true,blending:T.AdditiveBlending,depthWrite:false}))
+ peekSpark.position.set(0,.52,.36);peekSpark.scale.setScalar(.55);peekSpark.visible=false;peekSpark.renderOrder=17;group.add(peekSpark)
  giftEntries.push({
-  i,group,lidPivot,perch,beacon,hitMesh,
-  p:[x,-3.115+.43*s,z],s,a:rnd()*.95-.48,q:rnd()*TAU,b:galaxy(i,gifts.length,2.5),
-  openTarget:0,openAmt:0,wiggle:0,closeAt:-1
+  i,order:giftDropOrder[i],group,lidPivot,perch,hitMesh,mat,innerGlow,peekSpark,
+  p:[x,-3.14+.42*s,z],s,a:rnd()*.95-.48,q:rnd()*TAU,b:galaxy(i,gifts.length,2.5),
+  openTarget:0,openAmt:0,wiggle:0,closeAt:-1,landBurst:false
  })
 })
 
-function updateBatches(){
+function updateBatches(dt=.016){
  const narrow=portrait?min(.84,vw/13.6):min(.88,vw/13)
  for(const {mesh,items,kind} of batches){
   const snow=kind==='snow'
@@ -454,34 +626,113 @@ function updateBatches(){
   mesh.instanceMatrix.needsUpdate=true
  }
 
+ // Playful periodic tease on one front-facing closed gift box (gentle wiggle + lid peeks a crack spilling warm gold light!)
+ if(introState==='done'&&exp<.12&&greet<.1){
+  giftTeaseAge+=dt
+  if(giftTeaseAge>1.95){
+   giftTeaseIdx=-1
+   nextGiftTeaseAt-=dt
+   if(nextGiftTeaseAt<=0){
+    teaseGiftBox()
+    nextGiftTeaseAt=hasOpenedAnyGift?8.6:4.2
+   }
+  }
+ }else{
+  giftTeaseIdx=-1;giftTeaseAge=99
+ }
+
  for(let i=0;i<giftEntries.length;i++){
   const g=giftEntries[i],t=time*.56+g.q
-  // Gift boxes wake right as the first ground-hugging spiral arc sweeps past each box's angle!
-  let giftPhase=((SPIRAL_A0-Math.atan2(g.p[0],g.p[2]))/TAU)%1
-  if(giftPhase<0)giftPhase+=1
-  const giftTurn=giftPhase*.92
-  const pop=backOut(min(1,max(0,(weaveTurn-giftTurn)/.20)))
-  g.openAmt+=(g.openTarget-g.openAmt)*(1-Math.exp(-8.5*.016))
-  g.wiggle*=Math.exp(-6.5*.016)
+  // Gifts appear AFTER the Christmas tree finishes weaving & Bethlehem Star ignites (t >= 7.12s)!
+  let dropU=0
+  if(introState==='done'){
+   dropU=1
+  }else if(introState==='playing'){
+   const startT=7.12+g.order*.085
+   dropU=min(1,max(0,(introTime-startT)/.48))
+  }
+  const pop=dropU<=0?0:backOut(min(1,dropU*1.12))
+  // Soft airborne drop into snow with gentle elastic landing squash
+  const dropY=dropU>=1?0:(1-pow(1-dropU,2.4))<1?pow(1-dropU,2.2)*.64:0
+  const squash=dropU>.65&&dropU<1?sin((dropU-.65)/.35*PI)*.10:0
+  if(dropU>=.76&&!g.landBurst&&introState==='playing'){
+   g.landBurst=true
+   const wp=vec(g.p[0],-3.10,g.p[2]).applyMatrix4(groundGroup.matrixWorld)
+   magicApi.burstAt(wp, 10)
+  }
+
+  g.openAmt+=(g.openTarget-g.openAmt)*(1-Math.exp(-10.5*dt))
+  g.wiggle*=Math.exp(-6.5*dt)
+
+  // Compute playful tease wiggle & lid peek crack for the active teaser box
+  let teasePeek=0, teaseWigX=0, teaseWigZ=0, teaseHop=0
+  if(i===giftTeaseIdx&&g.openTarget<.05&&giftTeaseAge<1.90){
+   const u=giftTeaseAge/1.90
+   const env=sin(u*PI)
+   teaseWigZ=sin(u*TAU*3.5)*.095*env
+   teaseWigX=cos(u*TAU*2.5)*.045*env
+   teaseHop=max(0,sin(u*TAU*2.0))*.055*env
+   // Smooth curious lid crack from u=0.14..0.88 letting warm gold spill out
+   teasePeek=sin(min(1,max(0,(u-.12)/.76))*PI)*.25
+  }
+
   const gx=mix(g.p[0],g.b[0]*narrow,exp)
-  const gy=mix(g.p[1],Math.tanh(g.b[1]*.325)*(portrait?2.82:2.28)+.15*sin(t),exp)
+  const gy=mix(g.p[1]+dropY+teaseHop,Math.tanh(g.b[1]*.325)*(portrait?2.82:2.28)+.15*sin(t),exp)
   const gz=mix(g.p[2],g.b[2]*narrow,exp)
   g.group.position.set(gx,gy,gz)
-  g.group.rotation.set(exp*.45*sin(t)+sin(time*24)*g.wiggle*.12,g.a+exp*t,exp*.62*cos(t)+cos(time*22)*g.wiggle*.1)
+  g.group.rotation.set(
+   exp*.45*sin(t)+sin(time*24)*g.wiggle*.12+teaseWigX,
+   g.a+exp*t,
+   exp*.62*cos(t)+cos(time*22)*g.wiggle*.10+teaseWigZ
+  )
   const sc=g.s*pop*(1-greet*.98)*(1-exp*.28)
-  g.group.scale.setScalar(max(.0001,sc))
+  g.group.scale.set(max(.0001,sc*(1+squash*.6)), max(.0001,sc*(1-squash)), max(.0001,sc*(1+squash*.6)))
   g.group.visible=sc>.005
+
   if(g.closeAt>0&&time>=g.closeAt){g.openTarget=0;g.closeAt=-1}
-  g.lidPivot.rotation.x=-1.45*g.openAmt
-  const showBeacon=g.openTarget<.1&&pop>.95&&exp<.12&&greet<.1&&introState==='done'
-  g.beacon.visible=showBeacon
-  if(showBeacon){
-   const pulse=max(0,.35+.32*sin(time*2.2+g.q))
-   g.beacon.position.y=.92+.08*sin(time*1.9+g.q)
-   g.beacon.scale.setScalar(.42+pulse*.18)
-   g.beacon.material.opacity=pulse*.72
+
+  // Physically accurate TWO-STAGE lid opening:
+  // Stage 1 lifts lid straight up past the overhanging skirt so zero geometry intersects the box rim;
+  // Stage 2 hinges cleanly backward up to 104° around the exact outer rear-top edge (0, 0.36, -0.54)!
+  const openEff=max(g.openAmt, teasePeek)
+  const liftY=g.openAmt>=teasePeek
+   ? smooth(0.,.34,g.openAmt)*.178
+   : teasePeek*.16
+  const backSlide=g.openAmt>=teasePeek
+   ? smooth(.22,1.,g.openAmt)*.044
+   : 0
+  const hingeAngle=g.openAmt>=teasePeek
+   ? -smooth(.14,1.,g.openAmt)*1.82
+   : -teasePeek*.86
+  g.lidPivot.position.set(0, .36+liftY, -.54-backSlide)
+  g.lidPivot.rotation.x=hingeAngle
+
+  // Warm interior golden magic glow & teasing crack starlight
+  const glowAmt=min(1, g.openAmt*1.15 + teasePeek*2.6)
+  g.mat.uniforms.uOpenGlow.value=glowAmt
+  const showInner=glowAmt>.03&&exp<.12&&greet<.1&&g.group.visible
+  g.innerGlow.visible=showInner
+  if(showInner){
+   g.innerGlow.material.opacity=min(.92, glowAmt*.86)
+   g.innerGlow.scale.setScalar(.85+glowAmt*.58)
+   g.innerGlow.position.y=.26+glowAmt*.14
   }
+  const showSpark=teasePeek>.04&&g.openAmt<.15&&exp<.12&&greet<.1&&g.group.visible
+  g.peekSpark.visible=showSpark
+  if(showSpark){
+   const spK=min(1,teasePeek*4.2)
+   g.peekSpark.position.set(sin(time*5+g.q)*.10, .42+spK*.20, .36)
+   g.peekSpark.scale.setScalar(.36+spK*.42)
+   g.peekSpark.material.opacity=spK*.88
+  }
+
+  // Sync per-box ground shadow right as each individual gift box lands on the snow
+  const shSc=pop*(1-exp)*(1-greet)
+  dummy.position.set(g.p[0],-3.13,g.p[2]);dummy.rotation.set(-PI/2,0,0)
+  dummy.scale.set(max(.0001,2.05*g.s*shSc),max(.0001,1.95*g.s*shSc),1)
+  dummy.updateMatrix();groundShadow.setMatrixAt(i,dummy.matrix)
  }
+ groundShadow.instanceMatrix.needsUpdate=true
 }
 
 // Dual luxury ribbons: velvet burgundy trimmed with champagne gold + moonlight silver-champagne silk ribbon
@@ -627,7 +878,7 @@ let cards=[],queue=Promise.resolve()
 const cardVert=`varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`
 const cardFrag=`
 uniform sampler2D uMap;
-uniform float uTime,uReveal,uOpacity,uSeed;
+uniform float uTime,uReveal,uOpacity,uSeed,uHintGlow;
 varying vec2 vUv;
 void main(){
  vec4 tex=texture2D(uMap,vUv);
@@ -652,16 +903,16 @@ void main(){
  float outer=smoothstep(.031,.012,dEdge);
  float inner=exp(-pow((dEdge-.066)/.0095,2.))*.72;
  float shimmer=pow(max(0.,sin((p.x*1.35+p.y*.85)*3.14159-uTime*.85+uSeed)),8.);
- float pulse=.78+.22*sin(uTime*2.15+uSeed*2.3);
- float halo=exp(-r*r*22.)*.62*pulse;
+ float pulse=.78+.22*sin(uTime*2.15+uSeed*2.3)+uHintGlow*.85;
+ float halo=exp(-r*r*18.)*(.62*pulse+uHintGlow*.55);
  float rayH=exp(-abs(c.y)*50.)*exp(-abs(c.x)*6.2);
  float rayV=exp(-abs(c.x)*50.)*exp(-abs(c.y)*4.8);
  float core=exp(-r*r*200.);
  float star=(rayH+rayV)*.95+core*1.35;
  vec3 gold=vec3(.96,.74,.34);
  vec3 glint=vec3(1.,.96,.82);
- vec3 silRgb=bg+gold*(outer*.95+inner*.65+shimmer*.16+halo)+glint*star*pulse;
- float silAlpha=clamp(.60+outer*.34+inner*.2+star*.55+halo*.28,0.,.96);
+ vec3 silRgb=bg+gold*(outer*(.95+uHintGlow*.75)+inner*(.65+uHintGlow*.55)+shimmer*.16+halo)+glint*star*(pulse+uHintGlow*.65);
+ float silAlpha=clamp(.60+outer*.34+inner*.2+star*.55+halo*.28+uHintGlow*.18,0.,.98);
  float dist=r/.68;
  float wave=smoothstep(dist-.24,dist+.16,uReveal*1.28-.08);
  float edgeGlow=wave*(1.-wave)*4.*smoothstep(0.,.12,uReveal)*(1.-smoothstep(.88,1.,uReveal));
@@ -724,7 +975,7 @@ function addCard(entry,i){
  ctx.fillStyle='#fffaf0';ctx.fillRect(0,0,384,456)
  ctx.strokeStyle='#e8dcc7';ctx.lineWidth=2;ctx.strokeRect(16,16,352,340)
  const tex=texture(ctx.canvas)
- const uniforms={uMap:{value:tex},uTime:U.uTime,uReveal:{value:0},uOpacity:{value:0},uSeed:{value:i*1.73+.5}}
+ const uniforms={uMap:{value:tex},uTime:U.uTime,uReveal:{value:0},uOpacity:{value:0},uSeed:{value:i*1.73+.5},uHintGlow:{value:0}}
  const mat=new T.ShaderMaterial({uniforms,vertexShader:cardVert,fragmentShader:cardFrag,transparent:true,depthWrite:false,depthTest:false})
  const card=object(new T.PlaneGeometry(1,550/384),mat,scene)
  card.geometry.translate(0,47/384,0);card.renderOrder=5;card.visible=false
@@ -812,8 +1063,16 @@ function arrange(){
   const cardTurn=weaveTurnAt(r*sin(local),y,r*cos(local),autoSpin)
   const cardBorn=smooth(cardTurn-.05,cardTurn+.25,weaveTurn)
   const opacity=(1-greet)*cardBorn*mix(.86,1,smooth(0,.5,exp))*(1-occlusion*(1-exp))
+  // Sequential bottom-to-top golden starlight wave across the 14 gilded cards during discoverability cue
+  let hintGlow=0
+  if(cardHintAge<2.6&&exp<.2&&greet<.1){
+   const slot=(n-1-i)/max(1,n-1)
+   const localT=cardHintAge-slot*1.15
+   if(localT>0&&localT<.95)hintGlow=sin(localT/.95*PI)
+  }
   card.userData.uniforms.uReveal.value=reveal
   card.userData.uniforms.uOpacity.value=opacity
+  card.userData.uniforms.uHintGlow.value=hintGlow
   card.visible=card.userData.ready&&opacity>.01&&control.hiddenCard!==i&&greet<.99
   card.renderOrder=5+Math.round((card.position.z+3)*100)
  }
@@ -1239,7 +1498,30 @@ const roamingCats=createRoamingCats(T,groundGroup,camera,giftEntries,(pos,cnt)=>
 
 function openGiftBox(idx){
  if(introState!=='done')return null
+ hasOpenedAnyGift=true
+ if(giftTeaseIdx===idx){giftTeaseIdx=-1;giftTeaseAge=99}
  return roamingCats.spawnFromGift(idx,time)
+}
+function triggerCardHint(){
+ cardHintAge=0
+}
+function teaseGiftBox(){
+ if(introState!=='done'||exp>.15||greet>.1)return
+ // Pick a front-facing closed gift box (preferring ones closer to the viewer)
+ const candidates=[]
+ for(let i=0;i<giftEntries.length;i++){
+  const g=giftEntries[i]
+  if(g.openTarget>.05||!g.group.visible||i===giftTeaseIdx)continue
+  const wp=vec(g.p[0],g.p[1],g.p[2]).applyMatrix4(groundGroup.matrixWorld)
+  if(wp.z>-.25)candidates.push(i)
+ }
+ const pool=candidates.length?candidates:giftEntries.filter(g=>g.openTarget<.05).map(g=>g.i)
+ if(!pool.length)return
+ giftTeaseIdx=pool[Math.floor(Math.random()*pool.length)]
+ giftTeaseAge=0
+ const g=giftEntries[giftTeaseIdx]
+ const wp=vec(g.p[0],g.p[1]+.42*g.s,g.p[2]+.18*g.s).applyMatrix4(groundGroup.matrixWorld)
+ magicApi.burstAt(wp, 9)
 }
 function petCat(catRef){
  return roamingCats.petCat(catRef)
@@ -1360,8 +1642,10 @@ const magicApi=(()=>{
 
 function resetIntroFlags(){
  introTime=0; birth=0; weaveTurn=-1; leadTapFlash=0
- tap1Fired=false; tap2Fired=false; spiralFired=false; spiralMidFired=false; bloomFired=false
+ tap1Fired=false; tap2Fired=false; spiralFired=false; spiralMidFired=false; bloomFired=false; readyFired=false
  ringWave3Fired=false; ringWave4Fired=false
+ cardHintAge=99; giftTeaseIdx=-1; giftTeaseAge=99; nextGiftTeaseAt=3.4
+ for(const g of giftEntries){g.landBurst=false;g.openTarget=0;g.openAmt=0;g.closeAt=-1}
  for(let k=0;k<4;k++){rippleAges[k]=5;rippleOrigins[k][0]=0;rippleOrigins[k][1]=0}
  ribbonUniforms.uHead.value=0; ribbonUniforms.uFade.value=0; ribbonUniforms.uTrailAlpha.value=1
 }
@@ -1604,7 +1888,10 @@ function updateIntro(dt){
  const spiralS=max(0, (headU-.085)/.915)
  weaveTurn=t<1.72?-1:(t>=6.92?SPIRAL_TURNS+smooth(6.92, 7.25, t)*2.8:spiralS*SPIRAL_TURNS)
  birth=t<1.72?0:(t>=6.92?smooth(6.92, 7.22, t)*.08+.92:spiralS*.92)
- if(t>=8.05){introState='done';birth=1;weaveTurn=12}
+ if(t>=8.55){
+  introState='done';birth=1;weaveTurn=12
+  if(!readyFired){readyFired=true;control.onReady?.()}
+ }
 }
 
 function frame(){
@@ -1650,12 +1937,13 @@ function frame(){
   // Subtle snow floor shimmer waking gently on the first snow-tap
   floor.rotation.z=time*.045
   const floorVis=introState==='playing'?max(smooth(.55,1.45,introTime)*.46,smooth(.02,.32,birth)):birth
-  groundShadow.material.opacity=(1-exp)*(1-greet)*smooth(.02,.28,birth)
+  groundShadow.material.opacity=1
   floor.material.opacity=(1-exp)*(1-greet)*floorVis
 
+  cardHintAge+=dt
   U.uTime.value=time;U.uExpansion.value=exp;U.uGreet.value=greet;U.uBirth.value=birth;U.uCatDim.value=1
   U.uWeaveTurn.value=weaveTurn;U.uAutoSpin.value=autoSpin
-  magicApi.update();updateBatches();arrange();updateCats(dt);renderer.render(scene,camera)
+  magicApi.update();updateBatches(dt);arrange();updateCats(dt);renderer.render(scene,camera)
   control.frame(dt)
  }
  requestAnimationFrame(frame)
@@ -1663,7 +1951,7 @@ function frame(){
 frame()
 
 return {
- hit,origin,addCard,prepareIntro,startIntro,openGiftBox,petCat,
+ hit,origin,addCard,prepareIntro,startIntro,openGiftBox,petCat,triggerCardHint,teaseGiftBox,
  stats:()=>({draws:renderer.info.render.calls,triangles:renderer.info.render.triangles,points:renderer.info.render.points,expansion:exp,zoom,angle,autoSpin,introState,birth,cats:roamingCats.count()})
 }
 }
