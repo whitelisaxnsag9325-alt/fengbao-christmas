@@ -474,12 +474,75 @@ $('#leave').onclick=close
 $('#greeting').onclick=e=>{
  if(!e.target.closest('h1,p,button'))close()
 }
-// The original track is streamed by the media element and loops seamlessly once entered.
+// The original track is pre-fetched into an in-memory Blob URL via fast CDN mirrors right after first paint
+// so playback never stutters on mobile 5G networks while keeping initial boot completely unblocked.
 const track=$('#track'), soundButton=$('#music')
 const BGM_VOL=.42
-let enabled=true, audio, noise
+let enabled=true, audio, noise, bgmBlobUrl=null, bgmUsingBlob=false
 track.loop=true
 track.volume=BGM_VOL
+function switchTrackToBlob(url){
+ if(!url||bgmUsingBlob)return
+ bgmUsingBlob=true
+ const wasPlaying=!track.paused&&!track.ended
+ const cur=track.currentTime||0
+ const vol=track.volume
+ track.src=url
+ track.preload='auto'
+ track.load()
+ track.volume=vol
+ if(wasPlaying||(entered&&enabled)){
+  const resume=()=>{
+   if(cur>.15&&cur<((track.duration||999)-.5)){
+    try{track.currentTime=cur}catch{}
+   }
+   track.play()?.catch(syncSound)
+  }
+  if(track.readyState>=1)resume()
+  else track.addEventListener('loadedmetadata',resume,{once:true})
+ }
+}
+async function fetchBgmBlob(url,timeoutMs=12000){
+ const ctrl=new AbortController()
+ const t=setTimeout(()=>ctrl.abort(),timeoutMs)
+ try{
+  const res=await fetch(url,{mode:url.startsWith('http')?'cors':'same-origin',signal:ctrl.signal})
+  if(!res.ok)throw new Error('bgm http '+res.status)
+  const blob=await res.blob()
+  if(blob.size<50000)throw new Error('bgm too small')
+  return URL.createObjectURL(blob)
+ }finally{
+  clearTimeout(t)
+ }
+}
+function prefetchBgmBlob(){
+ if(bgmBlobUrl)return
+ if(APP_IS_LOCAL){track.preload='auto';return}
+ const t1=[
+  fetchBgmBlob(APP_PHOTO_MIRRORS[0]+'christmas.mp3',11000),
+  fetchBgmBlob('./christmas.mp3',11000)
+ ]
+ let fbTimer=null
+ const fb=new Promise((resolve,reject)=>{
+  fbTimer=setTimeout(()=>{
+   Promise.any([
+    fetchBgmBlob(APP_PHOTO_MIRRORS[1]+'christmas.mp3',11000),
+    fetchBgmBlob(APP_PHOTO_MIRRORS[2]+'christmas.mp3',11000)
+   ]).then(resolve,reject)
+  },1800)
+ })
+ Promise.any([...t1,fb]).then(url=>{
+  clearTimeout(fbTimer)
+  bgmBlobUrl=url
+  // If user is still on greeting card (not playing yet) or stream isn't fully buffered, switch immediately to zero-stutter memory Blob!
+  const fullBuffered=track.readyState>=4&&track.buffered.length&&track.duration&&track.buffered.end(track.buffered.length-1)>=track.duration-1
+  if(!entered||!fullBuffered)switchTrackToBlob(url)
+ }).catch(()=>{clearTimeout(fbTimer)})
+}
+// If live network stream ever stalls/waits while a memory Blob is ready, swap seamlessly to memory playback
+for(const ev of ['stalled','waiting']){
+ track.addEventListener(ev,()=>{if(bgmBlobUrl&&!bgmUsingBlob)switchTrackToBlob(bgmBlobUrl)})
+}
 function syncSound(){
  const on=!track.paused&&!track.ended
  soundButton.setAttribute('aria-pressed',String(on))
@@ -729,8 +792,8 @@ async function start(){
  const loadEl=$('#loading')
  loadEl.classList.remove('interactive')
  loadEl.style.opacity=0
- // Warm audio metadata lazily AFTER first paint so 1.57MB MP3 never competes with initial boot
- setTimeout(()=>{if(track.preload==='none')track.preload='metadata'},1600)
+ // Immediately pre-fetch BGM into an in-memory Blob via fast CDN mirrors while user reads the greeting card (zero boot block, zero playback stutter!)
+ setTimeout(prefetchBgmBlob,120)
 }
 start().catch(err=>{
  console.error(err)
