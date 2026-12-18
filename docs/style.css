@@ -132,6 +132,14 @@ header{position:absolute;z-index:4;top:0;left:0;width:100%;padding:calc(env(safe
 #toast,#loading{display:grid;place-items:center;pointer-events:none;color:var(--gold);transition:opacity .4s;z-index:6}
 #toast{position:absolute;left:50%;bottom:calc(var(--bottom) + 114px);transform:translateX(-50%);background:#081430ee;border:1px solid #f4da9c30;border-radius:20px;max-width:90vw;width:max-content;padding:9px 16px;opacity:0}
 #loading{font-size:42px;background:#07122a;text-align:center}
+#loading.interactive{pointer-events:auto}
+#loading .boot-wrap{display:flex;flex-direction:column;align-items:center;gap:14px;padding:0 28px}
+#loading .boot-star{display:inline-block;animation:bootPulse 1.8s ease-in-out infinite}
+#loading .boot-msg{margin:0;font-size:13px;line-height:1.6;letter-spacing:.08em;color:#e7d7b3cc;opacity:0;transition:opacity .35s}
+#loading .boot-msg.show{opacity:1}
+#loading .boot-retry{display:none;height:36px;padding:0 20px;font-size:13px;letter-spacing:.08em;color:var(--gold);background:#12254fcc;border:1px solid #f4da9c55;border-radius:999px}
+#loading .boot-retry.show{display:inline-flex}
+@keyframes bootPulse{0%,100%{opacity:.55;transform:scale(.92)}50%{opacity:1;transform:scale(1.06)}}
 @media(max-width:700px){
 header{padding:calc(env(safe-area-inset-top) + 16px) 4vw 0}
 .brand{font-size:clamp(10px,3.35vw,15px);letter-spacing:.115em;gap:.42em}

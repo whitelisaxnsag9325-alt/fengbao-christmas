@@ -8,12 +8,11 @@
 <link rel="icon" href="data:,">
 <link rel="preload" href="./vendor/GreetingSerifSC.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="./vendor/GreetingSerifItalic.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="./vendor/Caveat.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="./style.css">
 <script src="./album.js"></script>
 </head>
 <body data-mode="loading">
-<audio id="track" src="./christmas.mp3" preload="auto" loop playsinline></audio>
+<audio id="track" src="./christmas.mp3" preload="none" loop playsinline></audio>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
 <symbol id="spark" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="m12 0 1.7 8.2L20 4l-4.2 6.3L24 12l-8.2 1.7L20 20l-6.3-4.2L12 24l-1.7-8.2L4 20l4.2-6.3L0 12l8.2-1.7L4 4l6.3 4.2Z"/></symbol>
 <symbol id="orbit" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="11.7" ry="5.1" transform="rotate(-35 12 12)"/><path d="M4 11A8 8 0 0 1 15 4.6M20 13A8 8 0 0 1 9 19.4"/><path fill="currentColor" stroke="none" d="m12 7 1.35 3.65L17 12l-3.65 1.35L12 17l-1.35-3.65L7 12l3.65-1.35Z"/></symbol>
@@ -56,6 +55,14 @@
 <button id="leave" aria-label="关闭祝福"><svg><use href="#close"/></svg></button>
 </section>
 <div id="toast" role="status"></div>
-<div id="loading">✦</div>
+<div id="loading"><div class="boot-wrap"><span class="boot-star">✦</span><p class="boot-msg" id="boot-msg"></p><button class="boot-retry" id="boot-retry" type="button">轻触重新加载</button></div></div>
+<script>
+(function(){
+ var m=document.getElementById('boot-msg'),b=document.getElementById('boot-retry'),l=document.getElementById('loading');
+ b.onclick=function(){location.replace(location.pathname+'?r='+Date.now())};
+ setTimeout(function(){if(!window.__bootOk&&m&&!m.textContent){m.textContent='正在点亮星空，请稍候…';m.classList.add('show')}},3600);
+ setTimeout(function(){if(!window.__bootOk&&m&&b&&l){m.textContent='当前网络稍慢，请重试或切换 Wi-Fi / 浏览器打开';m.classList.add('show');b.classList.add('show');l.classList.add('interactive')}},14000);
+})();
+</script>
 <script type="module" src="./app.js"></script>
 </body></html>

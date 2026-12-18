@@ -597,26 +597,63 @@ function effect(kind,param=0){
  })
 }
 
+async function loadThree(){
+ const localUrl='./vendor/three.module.min.js'
+ const isLocal=/^(localhost|127\.0\.0\.1|\[::1\])$/i.test(location.hostname)||location.protocol==='file:'
+ if(isLocal)return import(localUrl)
+ // Race fast China CORS-enabled mirrors against same-origin GitHub Pages so mobile 5G WeChat never stalls on overseas Fastly drops
+ const tier1=[
+  'https://s4.zstatic.net/ajax/libs/three.js/0.160.1/three.module.min.js',
+  localUrl
+ ]
+ const tier2=[
+  'https://cdn.bootcdn.net/ajax/libs/three.js/0.160.1/three.module.min.js',
+  'https://cdn.staticfile.net/three.js/0.160.1/three.module.min.js'
+ ]
+ const tryImport=url=>import(url).then(m=>(m&&m.WebGLRenderer?m:Promise.reject(new Error('bad module'))))
+ let fallbackTimer=null
+ const fallbackRace=new Promise((resolve,reject)=>{
+  fallbackTimer=setTimeout(()=>{
+   Promise.any(tier2.map(tryImport)).then(resolve,reject)
+  },2200)
+ })
+ try{
+  return await Promise.race([
+   Promise.any([...tier1.map(tryImport), fallbackRace]),
+   new Promise((_,rej)=>setTimeout(()=>rej(new Error('Three.js load timeout')),14000))
+  ])
+ }finally{
+  clearTimeout(fallbackTimer)
+ }
+}
+
 async function start(){
  count()
- // Load local self-hosted Three.js directly (avoids 1.6s jsDelivr timeout on mobile WeChat)
- // and await our tiny 43KB greeting serif WOFF2 fonts so WeChat never flashes default system fonts
+ // Race domestic high-speed mirrors + local Three.js while waiting up to 700ms for our tiny 48KB greeting serif WOFF2 fonts
  const [T]=await Promise.all([
-  import('./vendor/three.module.min.js'),
+  loadThree(),
   Promise.race([
    Promise.all([
     document.fonts?.load('500 28px GreetingSerif'),
     document.fonts?.load('italic 18px GreetingSerif')
    ]).catch(()=>{}),
-   new Promise(r=>setTimeout(r,750))
+   new Promise(r=>setTimeout(r,700))
   ])
  ])
  scene=createScene(T,stage,album,control)
  if(location.search.includes('debug'))window.treeStats=scene.stats
+ window.__bootOk=true
  present()
- $('#loading').style.opacity=0
+ const loadEl=$('#loading')
+ loadEl.classList.remove('interactive')
+ loadEl.style.opacity=0
+ // Warm audio metadata lazily AFTER first paint so 1.57MB MP3 never competes with initial boot
+ setTimeout(()=>{if(track.preload==='none')track.preload='metadata'},1600)
 }
 start().catch(err=>{
  console.error(err)
- $('#loading').style.fontSize='15px';$('#loading').textContent='无法初始化 3D 场景，请使用支持 WebGL 的浏览器并刷新。'
+ const l=$('#loading'),m=$('#boot-msg'),b=$('#boot-retry')
+ if(m){m.textContent='当前网络不稳定或浏览器未启用 WebGL，请轻触重试';m.classList.add('show')}
+ if(b)b.classList.add('show')
+ if(l)l.classList.add('interactive')
 })
