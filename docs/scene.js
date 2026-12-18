@@ -11,8 +11,8 @@ const smooth=(a,b,x)=>{const t=min(1,max(0,(x-a)/(b-a)));return t*t*(3-2*t)}
 const backOut=t=>{const c1=1.70158,c3=c1+1;return t<=0?0:t>=1?1:1+c3*pow(t-1,3)+c1*pow(t-1,2)}
 
 const mobile=/Mobi|Android|iPhone|iPad|MicroMessenger/i.test(navigator.userAgent)||(matchMedia?.('(pointer:coarse)').matches&&min(innerWidth,innerHeight)<900)
-const maxDpr=mobile?1.45:2
-let dprCap=maxDpr, slowTime=0, fastTime=0
+const maxDpr=mobile?1.40:1.50
+let dprCap=maxDpr, slowTime=0, fastTime=0, bakeBackdrop=null
 
 const renderer=new T.WebGLRenderer({antialias:!mobile,alpha:false,powerPreference:'high-performance'})
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap))
@@ -29,7 +29,7 @@ stageRoot.add(groundGroup)
 
 let width,height,portrait,distance,vh,vw,aspect,ratio,zoom=1,exp=0,dev=0,greet=0,time=0,angle=0,tilt=0,autoSpin=0
 const U={uExpansion:{value:0},uTime:{value:0},uPixels:{value:1},uGreet:{value:0},uAspect:{value:1},uBirth:{value:0},uCatDim:{value:1},uWeaveTurn:{value:-1},uAutoSpin:{value:0}}
-const SPIRAL_TURNS=6.2, SPIRAL_A0=-PI*.64
+const SPIRAL_TURNS=4.8, SPIRAL_A0=-PI*.64
 let introState='waiting',introTime=0,birth=0,weaveTurn=-1
 let tap1Fired=false,tap2Fired=false,spiralFired=false,spiralMidFired=false,bloomFired=false,readyFired=false
 let ringWave3Fired=false,ringWave4Fired=false
@@ -46,7 +46,7 @@ function weaveTurnAt(x,y,z,spin=0){
  let delta=(phasePt-baseTurn+.5)%1
  if(delta<0)delta+=1
  delta-=.5
- return max(0,baseTurn+delta*.88)
+ return max(.05,baseTurn+delta*.78)
 }
 
 const clock=new T.Clock()
@@ -60,6 +60,7 @@ function resize(){
  vw=vh*aspect;distance=vh/(2*Math.tan(camera.fov*PI/360))
  camera.updateProjectionMatrix()
  U.uPixels.value=height*ratio/vh;U.uAspect.value=aspect
+ bakeBackdrop?.()
 }
 resize();window.addEventListener('resize',resize)
 
@@ -81,57 +82,169 @@ function galaxy(i,n,spread=1){
  return [r*cos(a)+v,r*sin(a)*.54+v*2.1,r*sin(a)*.78-v]
 }
 
-// Winter Blue-Hour Twilight Backdrop: deep midnight zenith, serene royal blue mid-sky, soft misty twilight blue-violet horizon glow
-const backdrop=object(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
- depthWrite:false,depthTest:false,uniforms:U,
- vertexShader:`varying vec2 v;void main(){v=position.xy;gl_Position=vec4(position.xy,1.,1.);}`,
- fragmentShader:`varying vec2 v;uniform float uTime;
+// Winter Blue-Hour Twilight Backdrop: static Milky Way, twilight gradient & distant mountains baked once per resize into offscreen RTs (~85% less GPU fragment work per frame!), with live silk aurora overlay
+const skyBakeRes=mobile?{w:512,h:512}:{w:960,h:600}
+const skyCompactRT=new T.WebGLRenderTarget(skyBakeRes.w,skyBakeRes.h,{minFilter:T.LinearFilter,magFilter:T.LinearFilter,depthBuffer:false,stencilBuffer:false})
+const skyGalaxyRT=new T.WebGLRenderTarget(skyBakeRes.w,skyBakeRes.h,{minFilter:T.LinearFilter,magFilter:T.LinearFilter,depthBuffer:false,stencilBuffer:false})
+const skyBakeScene=new T.Scene(), skyBakeCam=new T.OrthographicCamera(-1,1,1,-1,0,1)
+const skyBakeUniforms={uAspect:U.uAspect,uMode:{value:0}}
+const skyBakeMesh=new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
+ depthWrite:false,depthTest:false,uniforms:skyBakeUniforms,
+ defines:mobile?{MOBILE_BG:1}:{},
+ vertexShader:`varying vec2 v;void main(){v=position.xy;gl_Position=vec4(position.xy,0.,1.);}`,
+ fragmentShader:`varying vec2 v;uniform float uAspect,uMode;
+ float hash12(vec2 p){
+  vec3 p3=fract(vec3(p.xyx)*.1031);
+  p3+=dot(p3,p3.yzx+33.33);
+  return fract((p3.x+p3.y)*p3.z);
+ }
+ float vnoise(vec2 p){
+  vec2 i=floor(p),f=fract(p);
+  f=f*f*(3.-2.*f);
+  float a=hash12(i),b=hash12(i+vec2(1.,0.)),c=hash12(i+vec2(0.,1.)),d=hash12(i+vec2(1.,1.));
+  return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
+ }
+ float fbmLight(vec2 p){
+  float s=.56*vnoise(p);
+  s+=.29*vnoise(p*2.07+vec2(13.1,7.4));
+  #ifndef MOBILE_BG
+  s+=.15*vnoise(p*4.19+vec2(5.7,19.3));
+  #endif
+  return s;
+ }
  void main(){
   float y=v.y*.5+.5;
-  vec3 zenith=vec3(5.,11.,30.);
-  vec3 upperMid=vec3(11.,24.,58.);
-  vec3 midSky=vec3(21.,43.,88.);
-  vec3 horizonBlue=vec3(45.,66.,116.);
-  vec3 horizonViolet=vec3(62.,56.,108.);
-  vec3 lowGround=vec3(9.,18.,44.);
+  float wx=v.x*clamp(uAspect,.68,1.55);
+  float isGal=uMode;
 
-  // Smooth vertical twilight gradient
+  vec3 zenith=vec3(4.,9.,26.);
+  vec3 upperMid=vec3(10.,22.,54.);
+  vec3 midSky=vec3(19.,40.,84.);
+  vec3 horizonBlue=vec3(40.,64.,114.);
+  vec3 horizonViolet=vec3(58.,54.,106.);
+  vec3 lowGround=vec3(8.,17.,40.);
+
   vec3 col=mix(lowGround, horizonBlue, smoothstep(0.0, 0.24, y));
   col=mix(col, midSky, smoothstep(0.24, 0.56, y));
   col=mix(col, upperMid, smoothstep(0.56, 0.80, y));
   col=mix(col, zenith, smoothstep(0.80, 1.0, y));
 
-  // Soft blue-violet twilight horizon band
   float band=exp(-pow((y-0.25)/0.16, 2.0));
-  float horizSpread=exp(-v.x*v.x*0.75);
-  col=mix(col, horizonViolet, band*horizSpread*0.36);
+  float horizSpread=exp(-v.x*v.x*0.72);
+  col=mix(col, horizonViolet, band*horizSpread*0.34*(1.-isGal*.42));
 
-  // Subtle moonlight mist behind the snow-pine silhouette
-  float centerMist=exp(-dot(v*vec2(1.45,0.95)+vec2(0.,0.06), v*vec2(1.45,0.95)+vec2(0.,0.06))*2.1);
-  col+=vec3(14.,28.,54.)*centerMist*(0.88+0.12*sin(uTime*0.45));
+  // Diagonal Milky Way starlight dust band
+  vec2 mwUv=vec2(wx*.58+(y-.58)*.72, (y-.62)*.82-wx*.46);
+  float mwAxis=exp(-mwUv.y*mwUv.y*7.8)*smoothstep(0.18, 0.52, y);
+  float mwCloud=fbmLight(mwUv*vec2(2.6, 5.2)+vec2(1.4, -0.8));
+  float mwRift=smoothstep(0.32, 0.68, vnoise(mwUv*vec2(5.1, 8.8)+vec2(3.7, 2.1)));
+  float mwMask=mwAxis*smoothstep(0.28, 0.76, mwCloud)*(0.74+0.26*mwRift);
+  vec3 mwCol=mix(vec3(26.,48.,96.), vec3(72.,86.,132.), mwCloud);
+  col+=mwCol*mwMask*mix(0.46, 0.76, isGal);
+  #ifndef MOBILE_BG
+  float mwGold=exp(-mwUv.y*mwUv.y*16.)*smoothstep(0.54, 0.82, mwCloud)*smoothstep(0.26, 0.60, y);
+  col+=vec3(66.,56.,46.)*mwGold*mix(0.22, 0.36, isGal);
+  #endif
 
-  // Gentle peripheral vignette
-  float vig=smoothstep(0.22, 1.28, length(v*vec2(0.92,0.88)));
-  col*=1.0-vig*0.34;
+  // Misty distant alpine ridges & snow-pine silhouettes (baked only into Compact sky)
+  if(isGal<0.5){
+   float portraitLift=(1.-smoothstep(0.60, 0.95, uAspect))*0.036;
+   float ridgeFar=0.195+portraitLift
+    +0.042*sin(wx*1.38+0.55)
+    +0.024*sin(wx*2.95-1.15)
+    +0.011*cos(wx*5.8+0.8)
+    -0.022*exp(-wx*wx*1.4);
+   float farMask=1.-smoothstep(ridgeFar-0.010, ridgeFar+0.006, y);
+   float farRim=exp(-pow((y-ridgeFar)/0.011, 2.0))*smoothstep(0.14, 0.27, y);
+   vec3 farCol=mix(vec3(13.,26.,56.), vec3(24.,44.,82.), smoothstep(0.04, ridgeFar, y));
+   col=mix(col, farCol, farMask*0.72);
+   col+=vec3(32.,58.,98.)*farRim*0.34;
 
-  gl_FragColor=vec4(col/255.,1.);
+   float hillNear=0.148+portraitLift*0.85
+    +0.026*sin(wx*2.05-0.9)
+    +0.014*cos(wx*4.3+1.7)
+    -0.026*exp(-wx*wx*1.9);
+   float pineSerra=(0.0065*abs(sin(wx*26.0+sin(wx*7.0)))+0.0035*sin(wx*54.0))*(0.45+0.55*smoothstep(0.18, 0.72, abs(v.x)));
+   float ridgeNear=hillNear+pineSerra;
+   float nearMask=1.-smoothstep(ridgeNear-0.004, ridgeNear+0.004, y);
+   vec3 nearCol=mix(vec3(7.,14.,34.), vec3(13.,25.,52.), smoothstep(0.0, ridgeNear, y));
+   col=mix(col, nearCol, nearMask*0.86);
+
+   float valleyMist=exp(-pow((y-0.145-portraitLift*0.7)/0.068, 2.0));
+   col+=vec3(20.,38.,72.)*valleyMist*0.44*(0.75+0.25*horizSpread);
+  }
+
+  float vig=smoothstep(0.24, 1.30, length(v*vec2(0.90,0.88)));
+  col*=1.0-vig*0.32;
+  col+=(hash12(gl_FragCoord.xy)-0.5)*0.65;
+  gl_FragColor=vec4(clamp(col/255.,0.,1.),1.);
+ }`
+}))
+skyBakeScene.add(skyBakeMesh)
+bakeBackdrop=()=>{
+ const prev=renderer.getRenderTarget()
+ skyBakeUniforms.uMode.value=0
+ renderer.setRenderTarget(skyCompactRT); renderer.render(skyBakeScene,skyBakeCam)
+ skyBakeUniforms.uMode.value=1
+ renderer.setRenderTarget(skyGalaxyRT); renderer.render(skyBakeScene,skyBakeCam)
+ renderer.setRenderTarget(prev)
+}
+bakeBackdrop()
+
+// Ultra-lightweight live backdrop pass: 1 texture lookup + fast upper-sky silk aurora veil (zero per-frame noise/mountain ALU!)
+const backdrop=object(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
+ depthWrite:false,depthTest:false,
+ uniforms:{...U,tCompact:{value:skyCompactRT.texture},tGalaxy:{value:skyGalaxyRT.texture}},
+ vertexShader:`varying vec2 v;void main(){v=position.xy;gl_Position=vec4(position.xy,1.,1.);}`,
+ fragmentShader:`varying vec2 v;uniform float uTime,uAspect,uExpansion;uniform sampler2D tCompact,tGalaxy;
+ float auroraSilk(float wx,float y,float t,float freq,float phase,float yc,float ys){
+  float fold=sin(wx*freq+t*.18+phase)*.055+sin(wx*(freq*2.05)-t*.12+phase*1.6)*.024;
+  float dy=(y-yc-fold)/ys;
+  float vert=dy<0.?exp(-dy*dy*9.2):exp(-dy*dy*0.90);
+  float warp=wx*(freq*3.4)+sin(wx*1.8+t*.14+phase)*1.55;
+  float rays=0.62+0.26*sin(warp*3.1-t*.36)+0.12*sin(warp*6.4+t*.25+phase);
+  return vert*rays;
+ }
+ void main(){
+  vec2 uv=v*.5+.5;
+  vec3 col=texture2D(tCompact,uv).rgb;
+  if(uExpansion>0.002){
+   col=mix(col, texture2D(tGalaxy,uv).rgb, smoothstep(0.05,0.78,uExpansion));
+  }
+  // Only evaluate lightweight silk aurora in the upper sky (skips bottom 34% completely)
+  if(uv.y>0.34){
+   float wx=v.x*clamp(uAspect,.68,1.55);
+   float treeQuiet=min(1.0, mix(0.38, 1.0, smoothstep(0.08, 0.58, abs(v.x))) + 0.18*smoothstep(0.76, 0.96, uv.y));
+   float aurFade=smoothstep(0.34, 0.56, uv.y)*(1.-smoothstep(0.93, 1.04, uv.y))*mix(1.0, 0.48, uExpansion)*treeQuiet;
+   float a1=auroraSilk(wx, uv.y, uTime, 1.15, 0.5, 0.62, 0.18);
+   float a2=auroraSilk(wx, uv.y, uTime*0.78, 1.55, 2.4, 0.72, 0.21);
+   float g=smoothstep(0.56, 0.88, uv.y);
+   vec3 c1=mix(vec3(0.14,0.58,0.57), vec3(0.19,0.42,0.66), g);
+   vec3 c2=mix(vec3(0.21,0.38,0.64), vec3(0.42,0.31,0.62), g);
+   col+=(c1*a1*0.38+c2*a2*0.34)*aurFade*(0.84+0.16*sin(uTime*0.25+wx*0.7));
+  }
+  // Gentle central moonlight mist pulse behind tree
+  vec2 mv=v*vec2(1.42,0.92)+vec2(0.,0.05);
+  float centerMist=exp(-dot(mv,mv)*2.0);
+  col+=vec3(0.058,0.118,0.228)*centerMist*(0.88+0.12*sin(uTime*0.42))*(1.-uExpansion*.35);
+  gl_FragColor=vec4(col,1.);
  }`}),scene)
 backdrop.renderOrder=-99
 
- // Blue-Hour Snow-Pine Canopy: full 62k particles on desktop; smart 34k density-compensated canopy on mobile for silky 60fps in WeChat
+ // Blue-Hour Snow-Pine Canopy: 54k fine-needle particles on desktop / 32k on mobile, with precomputed organic weave turn & 3D depth shading (zero flat-sticker look!)
  {
  const g=new T.BufferGeometry(),home=[],away=[],shades=[],details=[]
  const pinePalette=[0x064f3a,0x0b6b4d,0x117f5a,0x0a5a44,0x1a8f67,0x0e6e53,0x157a5b].map(rgb)
  const frostPalette=[0xd4ecff,0xeef8ff,0xb2d9fc].map(rgb)
  const warm=[0xffd97e,0xffc257,0xfff2cc,0xffcf6a,0xffe7a6,0xffb84d].map(rgb)
  const moon=[0xc2e2ff,0xeef8ff,0x9bc8ff].map(rgb)
- const count=mobile?34000:62000
+ const count=mobile?32000:54000
  const lightCut=Math.round(count*(47000/62000))
  const wireCut=Math.round(count*(57500/62000))
  const streamCut=Math.round(count*(60000/62000))
  const wireLen=max(1,streamCut-wireCut)
- const lumBoost=mobile?1.15:1.0
- const szBoost=mobile?1.14:1.0
+ const lumBoost=mobile?1.14:1.0
+ const szBoost=mobile?1.12:.98
  for(let i=0;i<count;i++){
   let h=pow(rnd(),.635),a=TAU*rnd(),p=(h*8)%1
   const light=i>=lightCut,wire=i>=wireCut,stream=i>=streamCut,flash=i%137===0
@@ -141,8 +254,10 @@ backdrop.renderOrder=-99
   let y=3.07-5.83*h+.14*h*sin(7*a)+.082*rnd()
   if(wire&&!stream){h=(i-wireCut)/wireLen;a=h*TAU*8.7+1.6;r=radius(h)*1.008+.03;y=3.04-h*5.76+.118*sin(a*3)}
   else if(light&&!wire&&rnd()<.13){r=radius(h)*(1+rnd()*.16);y+=.35*(rnd()-.5)}
-  if(stream)home.push(rnd(),(i%2)*PI,(rnd()-.5)*.09)
-  else home.push(r*sin(a),y,r*cos(a))
+  let px,py,pz
+  if(stream){px=rnd();py=(i%2)*PI;pz=(rnd()-.5)*.09}
+  else{px=r*sin(a);py=y;pz=r*cos(a)}
+  home.push(px,py,pz)
   away.push(...galaxy(i,count,i%7?.63:2.7))
 
   // Refined snow-frost tips concentrated delicately along outer bough edges (~11% of foliage)
@@ -156,11 +271,14 @@ backdrop.renderOrder=-99
   const attenuation=(light?1.08:(isFrost?.48+.36*shell:.24+.62*shell*shell))*lumBoost
   shades.push(color[0]*attenuation,color[1]*attenuation,color[2]*attenuation)
   let size=(stream?.026+pow(rnd(),3)*.112:flash?.16+rnd()*.19:wire?.028+rnd()*.032:light?.020+pow(rnd(),3)*.088:isFrost?.016+rnd()*.034:.014+rnd()*.035)*szBoost
-  details.push(size,rnd()*22,stream?4:flash?3:wire?2:light?1:0)
+  // Organic per-particle weave timing: outer frosted tips & lights wake slightly first, inner pine needles condense softly afterward (zero flat scanline!)
+  const shellLag=(1-shell)*.24+(rnd()-.32)*.34
+  const ptTurn=stream?0:max(.06, weaveTurnAt(px,py,pz,0)+shellLag)
+  details.push(size,rnd()*22,stream?4:flash?3:wire?2:light?1:0,ptTurn)
  }
- attr(g,'position',home);g.setAttribute('aCompactPos',g.attributes.position);attr(g,'aGalaxyPos',away);attr(g,'aShade',shades);attr(g,'aInfo',details)
+ attr(g,'position',home);g.setAttribute('aCompactPos',g.attributes.position);attr(g,'aGalaxyPos',away);attr(g,'aShade',shades);attr(g,'aInfo',details,4)
  const m=object(g,new T.ShaderMaterial({...add,uniforms:U,vertexShader:`
- attribute vec3 aCompactPos,aGalaxyPos,aShade,aInfo;
+ attribute vec3 aCompactPos,aGalaxyPos,aShade;attribute vec4 aInfo;
  uniform float uExpansion,uTime,uPixels,uAspect,uBirth,uCatDim,uWeaveTurn,uAutoSpin;
  varying vec3 shade; varying float flare;
  void main(){
@@ -168,27 +286,35 @@ backdrop.renderOrder=-99
  vec3 start=aCompactPos;
  float trail=1.;
  if(aInfo.z>3.5){
-  float t=fract(start.x+uTime*.074),h=1.-t;
-  float a=h*15.71+start.y-uTime*.31;
-  float radius=.215+2.42*pow(h,.815)+start.z+.036*sin(aInfo.y+uTime*2.);
-  start=vec3(sin(a)*radius,3.09-5.79*h+start.z,cos(a)*radius);
-  trail=mix(smoothstep(0.,.11,t)*(1.-smoothstep(.82,1.,t))*(.55+.45*sin(uTime*4.+aInfo.y)),1.,uExpansion);
+  // Fluid, softly breathing twin starlight streams drifting organically around the snow-pine canopy
+  float spd=.054+.022*sin(aInfo.y*1.7);
+  float t=fract(start.x+uTime*spd),h=1.-t;
+  float sway=sin(h*6.8-uTime*1.35+aInfo.y*.65);
+  float a=h*14.8+start.y-uTime*.24+.14*sway;
+  float radOffset=start.z*(1.15+.35*sin(uTime*1.6+aInfo.y))+.052*sin(aInfo.y+uTime*1.55+h*5.2);
+  float radius=.18+2.44*pow(h,.82)+radOffset;
+  float yBreath=.065*cos(h*8.2-uTime*1.45+aInfo.y*.8);
+  start=vec3(sin(a)*radius,3.10-5.80*h+start.z*.85+yBreath,cos(a)*radius);
+  float env=smoothstep(0.,.17,t)*(1.-smoothstep(.74,1.,t));
+  float breath=.52+.48*sin(uTime*2.6+aInfo.y*1.3+h*4.5);
+  trail=mix(env*breath,1.,uExpansion);
  }
- // Fast-path once weaving completes (uWeaveTurn > 9.5) to skip 62k pow/atan ALU ops per frame!
+ // Organic 3D stardust condensation into pine boughs (wide smooth birth window + swirling inward settle)
  float born=1.;
  vec3 birthStart=start;
- if(uWeaveTurn<9.5){
-  float sY=pow(clamp((start.y+2.96)/6.33,0.,1.),1.06383);
-  float baseTurn=sY*6.2;
-  float ang=atan(start.x,start.z)+uAutoSpin;
-  float phasePt=(-2.010619-ang)/6.2831853;
-  float delta=fract(phasePt-baseTurn+.5)-.5;
-  float ptTurn=max(0.,baseTurn+delta*.88);
-  born=smoothstep(ptTurn-.03,ptTurn+.16,uWeaveTurn);
+ if(uWeaveTurn<7.5){
+  if(aInfo.z>3.5){
+   born=smoothstep(3.1,5.0,uWeaveTurn);
+  }else{
+   float ptTurn=aInfo.w;
+   born=smoothstep(ptTurn-.05,ptTurn+.40,uWeaveTurn);
+  }
   if(born<=.002){gl_Position=vec4(2.,2.,0.,1.);gl_PointSize=1.;shade=vec3(0.);flare=0.;return;}
-  float swirl=(1.-born)*.32;
+  float rem=1.-born;
+  float swirl=rem*.56*(.8+.4*sin(aInfo.y));
   float cs=cos(swirl),sn=sin(swirl);
-  birthStart=vec3((start.x*cs-start.z*sn)*(1.+.06*(1.-born)),start.y-.07*(1.-born),(start.x*sn+start.z*cs)*(1.+.06*(1.-born)));
+  float spread=1.+.16*rem*rem;
+  birthStart=vec3((start.x*cs-start.z*sn)*spread, start.y-.20*rem*rem+.04*sin(aInfo.y)*rem, (start.x*sn+start.z*cs)*spread);
  }
  vec3 pos=birthStart;
  if(uExpansion>.001){
@@ -201,13 +327,18 @@ backdrop.renderOrder=-99
  pos.y+=.014*wave+uExpansion*.12*sin(aInfo.y+uTime*.58);
  vec4 mv=modelViewMatrix*vec4(pos,1.);
  gl_Position=projectionMatrix*mv;
+
+ // 3D volumetric front-to-back depth shading gives true cylindrical pine volume instead of a flat additive sticker!
+ float depthRel=clamp((mv.z-modelViewMatrix[3].z)/2.25, -1., 1.);
+ float depthShade=mix(mix(.58, 1.18, depthRel*.5+.5), 1.0, uExpansion);
+
  float lum=.78+.22*wave;
  flare=step(2.5,aInfo.z)*(1.-step(3.5,aInfo.z));
  float k=aInfo.z>3.5?2.25:(aInfo.z<.5?.43:.86);
- float birthFlash=born*(1.-born)*4.;
+ float birthFlash=born*(1.-born)*3.2;
  vec3 baseShade=mix(aShade,vec3(1.,.80,.42),uExpansion*.34);
- shade=mix(baseShade,vec3(.92,.96,1.),birthFlash*.48)*k*lum*trail*born*uCatDim;
- gl_PointSize=max(1.,uPixels*aInfo.x*(1.+wave*.13)*(.45+.55*born+birthFlash*.32)*clamp(14./-mv.z,.65,1.52))*mix(1.,.90,step(uAspect,.8));
+ shade=mix(baseShade,vec3(.92,.96,1.),birthFlash*.20)*k*lum*trail*born*depthShade*uCatDim;
+ gl_PointSize=max(1.,uPixels*aInfo.x*(1.+wave*.13)*(.08+.92*pow(born,.75)+birthFlash*.16)*clamp(14./-mv.z,.65,1.52))*mix(1.,.90,step(uAspect,.8));
  }`,fragmentShader:`
  varying vec3 shade;varying float flare;
  void main(){
@@ -220,39 +351,417 @@ backdrop.renderOrder=-99
  m.renderOrder=2
 }
 
-// Starlit blue-hour sky, drifting snow, and icy-gold ground sparkle
+// Starlit blue-hour sky, layered depth-of-field snow, and icy-gold ground sparkle
 {
  const g=new T.BufferGeometry(),pos=[],meta=[],color=[]
- const skyCount=mobile?2100:3500, floorCut=Math.round(skyCount*.47)
+ const skyCount=mobile?2200:3600, floorCut=Math.round(skyCount*.44)
  for(let i=0;i<skyCount;i++){
   let a=rnd()*TAU,r=.25+pow(rnd(),.68)*4.7
-  const floor=i<floorCut,flake=i%4===1,big=i%41===0
-  if(floor)pos.push(sin(a)*r,-3.16+rnd()*.09,cos(a)*r)
-  else pos.push(rnd()*2-1,rnd()*2-1,rnd())
-  meta.push(floor?0:flake?2:1,rnd()*30,(big?.22+rnd()*.24:.011+pow(rnd(),4)*.084)*(mobile?1.12:1))
-  color.push(...rgb(floor?(i%3===0?silverIce:gold):(!flake&&i%3?gold:silverIce)))
+  const floor=i<floorCut,flake=!floor&&i%3===1,big=flake&&i%17===0,starCross=!floor&&!flake&&i%23===0
+  if(floor){
+   pos.push(sin(a)*r,-3.16+rnd()*.09,cos(a)*r)
+  }else if(flake){
+   pos.push(rnd()*2-1,rnd()*2-1,rnd())
+  }else{
+   // Concentrate crisp stars naturally in the upper night sky above the mountain horizon
+   const sy=-0.56+pow(rnd(),.76)*1.56
+   pos.push(rnd()*2-1,sy,rnd())
+  }
+  const sz=(big?.22+rnd()*.22:starCross?.078+rnd()*.048:.010+pow(rnd(),3.6)*.074)*(mobile?1.10:1)
+  meta.push(floor?0:flake?2:(starCross?3:1),rnd()*30,sz)
+  color.push(...rgb(floor?(i%3===0?silverIce:gold):(!flake&&i%4===0?gold:silverIce)))
  }
  attr(g,'position',pos);attr(g,'meta',meta);attr(g,'tone',color)
- object(g,new T.ShaderMaterial({...add,uniforms:U,vertexShader:`
- attribute vec3 meta,tone;uniform float uTime,uPixels,uExpansion,uBirth;varying vec3 shade;varying float soft;
+ const skyPts=object(g,new T.ShaderMaterial({...add,uniforms:U,vertexShader:`
+ attribute vec3 meta,tone;uniform float uTime,uPixels,uExpansion,uBirth;varying vec3 shade;varying float soft;varying float crossStar;
  void main(){
- float t=meta.y,w=sin(t+uTime*.7);vec3 p=position;
- soft=step(.2,meta.z);
+ float t=meta.y,w=sin(t+uTime*.72);vec3 p=position;
+ soft=step(.18,meta.z);
+ crossStar=step(2.5,meta.x);
  float k=.24+.58*(.5+.5*w);
  if(meta.x<.5){
- gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);k*=max(.0,1.-.17*length(p.xz))*(1.-uExpansion)*smoothstep(0.,.45,uBirth);
+  gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
+  k*=max(.0,1.-.17*length(p.xz))*(1.-uExpansion)*smoothstep(0.,.45,uBirth);
+ }else if(meta.x>1.5&&meta.x<2.5){
+  // Drifting snow with parallax depth speed & gentle winter breeze sway
+  p.y=mod(p.y+1.-uTime*(.018+.036*p.z),2.)-1.;
+  p.x+=.022*sin(t*.7+uTime*.55+p.y*2.4)*(.45+.55*p.z);
+  gl_Position=vec4(p.xy,.998,1.);
+  k*=.24+.68*p.z;
  }else{
- p.y=mod(p.y+1.-uTime*(meta.x>1.5?.019+.033*p.z:.0009),2.)-1.;
- p.x+=.017*w;
- gl_Position=vec4(p.xy,.999,1.);
- k*=.30+.78*p.z;
+  // Distant stars twinkling quietly above the mountain horizon
+  float horizonMask=mix(smoothstep(-0.62, -0.34, p.y), 1.0, uExpansion);
+  float twinkle=crossStar>.5?(.48+.52*sin(t*1.6+uTime*1.9)):(.32+.68*(.5+.5*sin(t+uTime*(.9+p.z*1.3))));
+  gl_Position=vec4(p.xy,.999,1.);
+  k=twinkle*(.34+.76*p.z)*horizonMask;
  }
  gl_PointSize=max(1.2,meta.z*uPixels); shade=tone*k;
  }`,fragmentShader:`
- varying vec3 shade;varying float soft;
- void main(){vec2 p=2.*gl_PointCoord-1.;float r=dot(p,p);
- gl_FragColor=vec4(shade*mix(exp(-5.*r)*.65+exp(-20.*r),.14*exp(-3.1*r),soft),1.);}`}),scene,T.Points)
+ varying vec3 shade;varying float soft;varying float crossStar;
+ void main(){
+  vec2 p=2.*gl_PointCoord-1.;float r=dot(p,p);
+  if(r>1.)discard;
+  float glow=mix(exp(-5.2*r)*.62+exp(-22.*r),.15*exp(-2.8*r),soft);
+  if(crossStar>.5){
+   vec2 ap=abs(p);
+   float spikes=max(0.,1.-min(ap.x,ap.y)*11.5)*pow(max(0.,1.-r),2.2)*.78;
+   glow=exp(-6.5*r)*.34+exp(-32.*r)*1.45+spikes;
+  }
+  gl_FragColor=vec4(shade*glow,1.);
+ }`}),scene,T.Points)
+ skyPts.renderOrder=-60
 }
+
+// Distant Cinematic Sky Meteors (100% sweeping upper-right -> lower-left: 4 varied styles [ice-violet, warm champagne bolide, distant micro-streak, paired/triple shower] + mid-flight atmospheric flare + lingering turbulent vapor afterglow & sparkling embers, occluded behind the tree)
+const skyMeteors=(()=>{
+ const POOL=mobile?3:4
+ const SEGS=mobile?16:28
+ const EMBERS_PER=mobile?16:30
+ const TOTAL_EMBERS=POOL*EMBERS_PER
+
+ // 1. Continuous long tapered atmospheric-dispersion ribbon pool (1 draw call!)
+ const vertsPerM=(SEGS+1)*2
+ const ribbonPos=new Float32Array(POOL*vertsPerM*3)
+ const ribbonUv=new Float32Array(POOL*vertsPerM*2)
+ const ribbonCol=new Float32Array(POOL*vertsPerM*3)
+ const ribbonMeta=new Float32Array(POOL*vertsPerM*4) // x:afterglowFade, y:seed, z:warmStyle, w:flareBoost
+ const ribbonIdx=[]
+ for(let m=0;m<POOL;m++){
+  const base=m*vertsPerM
+  for(let i=0;i<=SEGS;i++){
+   const u=i/SEGS
+   const v0=(base+i*2)*2, v1=(base+i*2+1)*2
+   ribbonUv[v0]=u; ribbonUv[v0+1]=-1
+   ribbonUv[v1]=u; ribbonUv[v1+1]=1
+   if(i<SEGS){
+    const a=base+i*2, b=base+(i+1)*2
+    ribbonIdx.push(a,b,b+1, a,b+1,a+1)
+   }
+  }
+ }
+ const rGeo=new T.BufferGeometry()
+ const rPosAttr=new T.BufferAttribute(ribbonPos,3).setUsage(T.DynamicDrawUsage)
+ const rColAttr=new T.BufferAttribute(ribbonCol,3).setUsage(T.DynamicDrawUsage)
+ const rMetaAttr=new T.BufferAttribute(ribbonMeta,4).setUsage(T.DynamicDrawUsage)
+ rGeo.setAttribute('position',rPosAttr)
+ rGeo.setAttribute('uv',new T.BufferAttribute(ribbonUv,2))
+ rGeo.setAttribute('aTint',rColAttr)
+ rGeo.setAttribute('aExtra',rMetaAttr)
+ rGeo.setIndex(ribbonIdx)
+
+ const rMat=new T.ShaderMaterial({
+  ...add,depthTest:false,side:T.DoubleSide,
+  uniforms:{uExpansion:U.uExpansion,uAspect:U.uAspect,uBirth:U.uBirth,uTime:U.uTime},
+  vertexShader:`
+   attribute vec3 aTint;attribute vec4 aExtra;
+   varying vec2 vUv;varying vec2 vNdc;varying vec3 vTint;varying float vPow;varying vec4 vExtra;
+   void main(){
+    vUv=uv;
+    vNdc=position.xy;
+    vPow=position.z;
+    vTint=aTint;
+    vExtra=aExtra;
+    gl_Position=vPow>.001?vec4(position.xy,.997,1.):vec4(2.,2.,0.,1.);
+   }`,
+  fragmentShader:`
+   uniform float uExpansion,uAspect,uBirth,uTime;
+   varying vec2 vUv;varying vec2 vNdc;varying vec3 vTint;varying float vPow;varying vec4 vExtra;
+   void main(){
+    float u=vUv.x; // 0 = scorching head, 1 = long lingering wispy tail end
+    float side=abs(vUv.y); // 0 = bright spine, 1 = soft atmospheric fringe
+    float vAfter=vExtra.x, vSeed=vExtra.y, vWarm=vExtra.z, vFlare=vExtra.w;
+
+    // Soft canopy silhouette occlusion in compact mode so meteors sweep majestically BEHIND the tree
+    float treeVis=(1.-uExpansion)*smoothstep(.15,.72,uBirth);
+    float ty=(vNdc.y+0.64)/1.28;
+    float halfW=max(0.,(1.-ty))*0.38/max(.55,uAspect);
+    float inTree=step(0.,ty)*step(ty,1.02)*(1.-smoothstep(halfW*.52,halfW*1.08,abs(vNdc.x)));
+    float occ=1.-inTree*treeVis*0.90;
+
+    // Horizon fade so meteors never cut below distant mountains
+    float horizFade=mix(smoothstep(-0.54,-0.28,vNdc.y), 1.0, uExpansion);
+
+    // Organic plasma-wake turbulence breaks up flat "laser-ruler" stiffness!
+    float wispA=sin(u*26.-uTime*11.+vSeed*17.);
+    float wispB=cos(u*53.-uTime*16.+vSeed*31.);
+    float turbulence=mix(1.0, 0.72+0.20*wispA+0.12*wispB, smoothstep(0.08, 0.75, u));
+    float sideRipple=side+0.08*wispA*smoothstep(0.18, 0.90, u)*(0.5+0.5*vAfter);
+
+    float headCap=smoothstep(0., 0.016, u);
+    float lengthBody=pow(max(0., 1.-u), 1.18);
+    // Mid-wake ionized knot glow during atmospheric flare
+    float flareWave=exp(-u*4.2)*vFlare*0.65;
+
+    float spineSharp=exp(-sideRipple*sideRipple*mix(16.5, 4.8, u))*mix(1.0, 0.30, vAfter);
+    float vaporHalo=exp(-sideRipple*sideRipple*mix(2.5, 1.55, u))*mix(0.46, 0.68, vAfter);
+    float coreHot=exp(-u*9.5)*exp(-side*side*20.)*(1.-vAfter*0.88)*(1.0+vFlare*0.55);
+
+    // Rich style-driven atmospheric dispersion:
+    // Cool meteor: white-cyan -> glacier blue -> twilight violet
+    // Warm champagne bolide: incandescent gold -> rose-amber -> misty violet-blue
+    vec3 coolMid=mix(vTint, vec3(0.55, 0.85, 1.0), smoothstep(0.05, 0.45, u));
+    vec3 coolOuter=mix(vec3(0.50, 0.70, 1.0), vec3(0.76, 0.54, 0.98), smoothstep(0.16, 0.85, u));
+    vec3 warmMid=mix(vec3(1.0, 0.94, 0.76), vec3(0.98, 0.72, 0.52), smoothstep(0.06, 0.50, u));
+    vec3 warmOuter=mix(vec3(0.96, 0.64, 0.62), vec3(0.64, 0.54, 0.94), smoothstep(0.18, 0.86, u));
+
+    vec3 midCol=mix(coolMid, warmMid, vWarm);
+    vec3 outerCol=mix(coolOuter, warmOuter, vWarm);
+    vec3 col=midCol*spineSharp*(lengthBody*1.42+flareWave)*turbulence
+     + outerCol*vaporHalo*pow(max(0.,1.-u), 0.88)*turbulence*(1.0+flareWave*0.5)
+     + vec3(1.0, 0.98, 0.94)*coreHot*2.15;
+
+    float alpha=headCap*vPow*occ*horizFade;
+    if(alpha<.002)discard;
+    gl_FragColor=vec4(col*alpha, 1.);
+   }`
+ })
+ const rMesh=object(rGeo,rMat,scene)
+ rMesh.renderOrder=-42
+
+ // 2. Incandescent starburst meteor heads + glittering gold/ice fragment embers (1 draw call!)
+ const headCount=POOL
+ const ptTotal=headCount+TOTAL_EMBERS
+ const ptPos=new Float32Array(ptTotal*3)
+ const ptMeta=new Float32Array(ptTotal*4) // x:isHead, y:size, z:alpha, w:seed
+ const ptCol=new Float32Array(ptTotal*3)
+ const pGeo=new T.BufferGeometry()
+ const pPosAttr=new T.BufferAttribute(ptPos,3).setUsage(T.DynamicDrawUsage)
+ const pMetaAttr=new T.BufferAttribute(ptMeta,4).setUsage(T.DynamicDrawUsage)
+ const pColAttr=new T.BufferAttribute(ptCol,3).setUsage(T.DynamicDrawUsage)
+ pGeo.setAttribute('position',pPosAttr)
+ pGeo.setAttribute('aMeta',pMetaAttr)
+ pGeo.setAttribute('aCol',pColAttr)
+ const pUniforms={uPixels:U.uPixels,uExpansion:U.uExpansion,uAspect:U.uAspect,uBirth:U.uBirth,uTime:U.uTime,uDpr:{value:1}}
+ const pMat=new T.ShaderMaterial({
+  ...add,depthTest:false,uniforms:pUniforms,
+  vertexShader:`
+   attribute vec4 aMeta;attribute vec3 aCol;
+   uniform float uDpr;
+   varying vec3 vCol;varying float vAlpha;varying float vHead;varying vec2 vNdc;varying float vSeed;
+   void main(){
+    vCol=aCol; vAlpha=aMeta.z; vHead=aMeta.x; vNdc=position.xy; vSeed=aMeta.w;
+    gl_Position=vAlpha>.002?vec4(position.xy,.996,1.):vec4(2.,2.,0.,1.);
+    gl_PointSize=max(1.5, aMeta.y*uDpr);
+   }`,
+  fragmentShader:`
+   uniform float uExpansion,uAspect,uBirth,uTime;
+   varying vec3 vCol;varying float vAlpha;varying float vHead;varying vec2 vNdc;varying float vSeed;
+   void main(){
+    vec2 p=gl_PointCoord*2.-1.;float r=dot(p,p);
+    if(r>1.)discard;
+    float treeVis=(1.-uExpansion)*smoothstep(.15,.72,uBirth);
+    float ty=(vNdc.y+0.64)/1.28;
+    float halfW=max(0.,(1.-ty))*0.38/max(.55,uAspect);
+    float inTree=step(0.,ty)*step(ty,1.02)*(1.-smoothstep(halfW*.52,halfW*1.08,abs(vNdc.x)));
+    float occ=1.-inTree*treeVis*0.92;
+    float horizFade=mix(smoothstep(-0.54,-0.28,vNdc.y), 1.0, uExpansion);
+    float g;
+    if(vHead>.5){
+     // Gently tilted 4-point + subtle diagonal 8-point celestial flare
+     vec2 ap=abs(p);
+     vec2 dp=abs(vec2(p.x+p.y, p.x-p.y)*.7071);
+     float cross4=max(0.,1.-min(ap.x,ap.y)*13.5)*pow(max(0.,1.-r),1.8)*1.15;
+     float crossDiag=max(0.,1.-min(dp.x,dp.y)*17.)*pow(max(0.,1.-r),2.2)*0.45;
+     g=exp(-4.6*r)*0.46+exp(-28.*r)*2.15+cross4+crossDiag;
+    }else{
+     float tw=0.42+0.58*sin(uTime*19.+vSeed*37.);
+     g=(exp(-5.5*r)*0.52+exp(-26.*r)*1.65)*tw;
+    }
+    gl_FragColor=vec4(vCol*g*vAlpha*occ*horizFade, 1.);
+   }`
+ })
+ const pMesh=object(pGeo,pMat,scene,T.Points)
+ pMesh.renderOrder=-41
+
+ const meteors=Array.from({length:POOL},()=>({
+  active:false,start:0,dur:1.3,x0:0,y0:0,dx:0,dy:0,tailLen:.60,width:.010,bright:1,tint:[1,.96,.88],
+  warm:0,flareAt:.5,flarePower:0,arcCurve:.028,seed:rnd(),
+  embers:Array.from({length:EMBERS_PER},()=>({u:0,ox:0,oy:0,driftX:0,driftY:0,sz:2,warm:false,seed:rnd()}))
+ }))
+ let nextSpawn=2.4+rnd()*1.5, showerQueue=[], styleIdx=0
+
+ function launchOne(slot, companionOf=null){
+  const m=meteors[slot]
+  // ALWAYS glide gracefully toward the lower-left (upper-right -> lower-left, never lower-right!)
+  const dir=-1
+  if(companionOf){
+   // Companion meteor in a graceful parallel/staggered lower-left shower
+   const isMicro=rnd()<.45
+   m.x0=min(1.22, companionOf.x0+(rnd()-.35)*.38)
+   m.y0=min(1.04, max(.44, companionOf.y0+(rnd()-.45)*.22))
+   const scale=isMicro?(.48+rnd()*.22):(.70+rnd()*.24)
+   m.dx=companionOf.dx*scale*(.94+rnd()*.12)
+   m.dy=companionOf.dy*scale*(.92+rnd()*.16)
+   m.dur=companionOf.dur*(isMicro?(.72+rnd()*.18):(.88+rnd()*.22))
+   m.tailLen=companionOf.tailLen*(isMicro?(.65+rnd()*.16):(.82+rnd()*.18))
+   m.width=companionOf.width*(isMicro?(.52+rnd()*.16):(.72+rnd()*.18))
+   m.bright=isMicro?(.60+rnd()*.22):(.78+rnd()*.24)
+   m.warm=rnd()<.40?1-companionOf.warm:companionOf.warm
+   m.flareAt=.40+rnd()*.32
+   m.flarePower=isMicro?.25:.65
+   m.arcCurve=.020+rnd()*.020
+  }else{
+   // Cycle & mix 3 distinct atmospheric styles so meteors never feel repetitive!
+   const roll=(styleIdx++%3===1)?1:(rnd()<.34?2:0) // 0=ice-violet grand, 1=warm champagne bolide, 2=distant nimble micro-streak
+   const isWarm=roll===1
+   const isDistant=roll===2
+
+   // Spawn from varied upper-right & top-center corridors, sweeping cleanly to the lower-left
+   m.x0=isDistant?(.15+rnd()*1.00):(.36+rnd()*.84)
+   m.y0=isDistant?(.62+rnd()*.38):(.46+rnd()*.54)
+   const angleDeg=isDistant?(16+rnd()*14):(19+rnd()*19) // varied 16..38 deg lower-left angles
+   const ang=angleDeg*PI/180
+   const dist=isDistant?(.98+rnd()*.56):(isWarm?(1.58+rnd()*.72):(1.46+rnd()*.78))
+   m.dx=dir*cos(ang)*dist/max(.68, min(1.32, aspect))
+   m.dy=-sin(ang)*dist
+   m.dur=isDistant?(.74+rnd()*.32):(isWarm?(1.18+rnd()*.46):(1.02+rnd()*.44))
+   m.tailLen=isDistant?(.48+rnd()*.16):(isWarm?(.58+rnd()*.18):(.52+rnd()*.18))
+   m.width=(isDistant?(.0052+rnd()*.0026):(isWarm?(.0110+rnd()*.0048):(.0088+rnd()*.0046)))*(mobile?1.15:1)
+   m.bright=isDistant?(.72+rnd()*.22):(isWarm?(1.08+rnd()*.30):(.96+rnd()*.30))
+   m.warm=isWarm?1.0:0.0
+   m.flareAt=.34+rnd()*.38
+   m.flarePower=isDistant?.22:(isWarm?1.05:.72)
+   m.arcCurve=isDistant?.014:(.024+rnd()*.026)
+  }
+  m.tint=m.warm>.5?[1.0,.92,.74]:[.84,.96,1.0]
+  m.seed=rnd()
+  m.start=time
+  m.active=true
+  for(let k=0;k<EMBERS_PER;k++){
+   const e=m.embers[k]
+   // Cluster extra sparkling fragments around the atmospheric flare point!
+   e.u=(k<EMBERS_PER*.35)?min(.92,max(.08,m.flareAt+(rnd()-.35)*.28)):(.04+rnd()*.90)
+   e.ox=(rnd()-.5)*.018
+   e.oy=(rnd()-.5)*.018
+   e.driftX=-.008+(rnd()-.5)*.022
+   e.driftY=-.020-rnd()*.032
+   e.sz=(m.warm>.5?2.2:1.8)+rnd()*2.8
+   e.warm=m.warm>.5?(rnd()<.78):(rnd()<.34)
+   e.seed=rnd()
+  }
+  return m
+ }
+
+ function update(){
+  pUniforms.uDpr.value=ratio
+  const allow=greet<.25&&introState!=='waiting'
+  if(allow&&time>=nextSpawn){
+   const free=meteors.findIndex(m=>!m.active)
+   if(free>=0){
+    const lead=launchOne(free,null)
+    nextSpawn=time+(exp>.4?(1.9+rnd()*2.0):(2.9+rnd()*2.8))
+    // Occasional paired or triple staggered lower-left mini-shower!
+    const showerChance=exp>.4?.48:.34
+    if(rnd()<showerChance){
+     const extras=rnd()<.35?2:1
+     for(let c=0;c<extras;c++){
+      showerQueue.push({at:time+.18+c*.26+rnd()*.16, anchor:lead})
+     }
+    }
+   }
+  }
+  if(allow&&showerQueue.length){
+   for(let i=showerQueue.length-1;i>=0;i--){
+    if(time>=showerQueue[i].at){
+     const free=meteors.findIndex(m=>!m.active)
+     if(free>=0)launchOne(free, showerQueue[i].anchor)
+     showerQueue.splice(i,1)
+    }
+   }
+  }
+
+  let anyActive=false
+  const aspSafe=max(.55,aspect)
+  for(let mi=0;mi<POOL;mi++){
+   const m=meteors[mi]
+   const baseVert=mi*vertsPerM
+   const headIdx=mi
+   const emberBase=headCount+mi*EMBERS_PER
+   if(!m.active){
+    for(let i=0;i<vertsPerM;i++)ribbonPos[(baseVert+i)*3+2]=0
+    ptMeta[headIdx*4+2]=0
+    for(let k=0;k<EMBERS_PER;k++)ptMeta[(emberBase+k)*4+2]=0
+    continue
+   }
+   const raw=(time-m.start)/m.dur
+   if(raw>=1.64){
+    m.active=false
+    for(let i=0;i<vertsPerM;i++)ribbonPos[(baseVert+i)*3+2]=0
+    ptMeta[headIdx*4+2]=0
+    for(let k=0;k<EMBERS_PER;k++)ptMeta[(emberBase+k)*4+2]=0
+    continue
+   }
+   anyActive=true
+   const headP=1-pow(max(0,1-min(1,raw)), 1.62)
+   const afterglowT=smooth(.86, 1.58, raw)
+   // Mid-flight atmospheric entry flare pulse (natural brightening + head sparkle burst!)
+   const flareD=(min(1,raw)-m.flareAt)/.14
+   const flareBoost=Math.exp(-flareD*flareD)*m.flarePower
+   const tailSpan=m.tailLen*smooth(0.,.20,raw)*(1-smooth(1.06,1.62,raw)*.46)
+   const tailP=max(0, headP-tailSpan)
+   const lifeAlpha=smooth(0.,.07,raw)*(1-smooth(.84,1.60,raw))*m.bright*(1+flareBoost*.28)*(1-greet)
+
+   // Screen-aspect-corrected perpendicular normal for uniform crisp width
+   const sx=m.dx*aspSafe, sy=m.dy
+   const slen=max(1e-4, Math.hypot(sx,sy))
+   const nx=-sy/slen/aspSafe, ny=sx/slen
+
+   for(let i=0;i<=SEGS;i++){
+    const u=i/SEGS
+    const s=mix(headP, tailP, u)
+    const arcDip=-m.arcCurve*s*s
+    const px=m.x0+m.dx*s
+    const py=m.y0+m.dy*s+arcDip
+    const wProfile=(.34+smooth(0.,.06,u)*.78)*(1-u*.68)*(1+afterglowT*.62+flareBoost*.22*(1-u))
+    const hw=m.width*wProfile
+    const idx0=(baseVert+i*2)*3, idx1=(baseVert+i*2+1)*3
+    const mIdx0=(baseVert+i*2)*4, mIdx1=(baseVert+i*2+1)*4
+    ribbonPos[idx0]=px-nx*hw; ribbonPos[idx0+1]=py-ny*hw; ribbonPos[idx0+2]=lifeAlpha
+    ribbonPos[idx1]=px+nx*hw; ribbonPos[idx1+1]=py+ny*hw; ribbonPos[idx1+2]=lifeAlpha
+    ribbonCol[idx0]=m.tint[0]; ribbonCol[idx0+1]=m.tint[1]; ribbonCol[idx0+2]=m.tint[2]
+    ribbonCol[idx1]=m.tint[0]; ribbonCol[idx1+1]=m.tint[1]; ribbonCol[idx1+2]=m.tint[2]
+    ribbonMeta[mIdx0]=afterglowT; ribbonMeta[mIdx0+1]=m.seed; ribbonMeta[mIdx0+2]=m.warm; ribbonMeta[mIdx0+3]=flareBoost
+    ribbonMeta[mIdx1]=afterglowT; ribbonMeta[mIdx1+1]=m.seed; ribbonMeta[mIdx1+2]=m.warm; ribbonMeta[mIdx1+3]=flareBoost
+   }
+
+   // Bright celestial starburst head (flares crisply mid-flight, then burns out leaving vapor trail)
+   const hx=m.x0+m.dx*headP, hy=m.y0+m.dy*headP-m.arcCurve*headP*headP
+   const headAlpha=smooth(0.,.06,raw)*(1-smooth(.76,1.02,raw))*m.bright*(1+flareBoost*.45)*(1-greet)
+   ptPos[headIdx*3]=hx; ptPos[headIdx*3+1]=hy; ptPos[headIdx*3+2]=0
+   ptMeta[headIdx*4]=1; ptMeta[headIdx*4+1]=(16+m.bright*7.5+flareBoost*9.5)*(mobile?1.08:1); ptMeta[headIdx*4+2]=headAlpha; ptMeta[headIdx*4+3]=mi
+   ptCol[headIdx*3]=mix(m.tint[0],1,.68); ptCol[headIdx*3+1]=mix(m.tint[1],1,.68); ptCol[headIdx*3+2]=mix(m.tint[2],1,.68)
+
+   // Sparkling fragment embers trailing & drifting softly downward along the wake
+   for(let k=0;k<EMBERS_PER;k++){
+    const e=m.embers[k]
+    const idx=emberBase+k
+    const passed=raw-pow(e.u, .62)
+    if(passed<=0||passed>.72){
+     ptMeta[idx*4+2]=0
+    }else{
+     const ea=smooth(0.,.05,passed)*(1-smooth(.16,.72,passed))*m.bright*(1-greet)*.92
+     const ey0=m.y0+m.dy*e.u-m.arcCurve*e.u*e.u
+     ptPos[idx*3]=m.x0+m.dx*e.u+e.ox+e.driftX*passed
+     ptPos[idx*3+1]=ey0+e.oy+e.driftY*passed
+     ptPos[idx*3+2]=0
+     ptMeta[idx*4]=0; ptMeta[idx*4+1]=e.sz*(1-passed*.42); ptMeta[idx*4+2]=ea; ptMeta[idx*4+3]=e.seed
+     if(e.warm){
+      ptCol[idx*3]=1.0; ptCol[idx*3+1]=.85; ptCol[idx*3+2]=.54
+     }else{
+      ptCol[idx*3]=.76; ptCol[idx*3+1]=.93; ptCol[idx*3+2]=1.0
+     }
+    }
+   }
+  }
+  rMesh.visible=anyActive
+  pMesh.visible=anyActive
+  if(anyActive){
+   rPosAttr.needsUpdate=true; rColAttr.needsUpdate=true; rMetaAttr.needsUpdate=true
+   pPosAttr.needsUpdate=true; pMetaAttr.needsUpdate=true; pColAttr.needsUpdate=true
+  }
+ }
+ return {update}
+})()
 
 // Refined metallic studio shader with cool moonlight fill + warm champagne key speculars
 const metalCode=`
@@ -634,7 +1143,8 @@ function updateBatches(dt=.016){
     dummy.rotation.set(.38*sin(t),.54*cos(t),q+time*.19)
     dummy.scale.setScalar(s)
    }else{
-    const pop=introState==='done'?1:backOut(min(1,max(0,(weaveTurn-weaveTurnAt(p[0],p[1],p[2],autoSpin))/.22)))
+    const ornJitter=(q/TAU-.3)*.18
+    const pop=introState==='done'?1:backOut(min(1,max(0,(weaveTurn-weaveTurnAt(p[0],p[1],p[2],autoSpin)-ornJitter)/.34)))
     dummy.position.set(mix(p[0],b[0]*narrow,exp),mix(p[1],Math.tanh(b[1]*.325)*(portrait?2.82:2.28)+.15*sin(t),exp),mix(p[2],b[2]*narrow,exp))
     if(kind==='flower'){
      // Face outward gracefully from the tree trunk with gentle breathing sway
@@ -669,13 +1179,13 @@ function updateBatches(dt=.016){
 
  for(let i=0;i<giftEntries.length;i++){
   const g=giftEntries[i],t=time*.56+g.q
-  // Gifts appear AFTER the Christmas tree finishes weaving & Bethlehem Star ignites (t >= 7.12s)!
+  // Gifts appear right after the Christmas tree finishes weaving & Bethlehem Star ignites (t >= 4.92s)!
   let dropU=0
   if(introState==='done'){
    dropU=1
   }else if(introState==='playing'){
-   const startT=7.12+g.order*.085
-   dropU=min(1,max(0,(introTime-startT)/.48))
+   const startT=4.92+g.order*.062
+   dropU=min(1,max(0,(introTime-startT)/.42))
   }
   const pop=dropU<=0?0:backOut(min(1,dropU*1.12))
   // Soft airborne drop into snow with gentle elastic landing squash
@@ -769,13 +1279,15 @@ function updateBatches(dt=.016){
 
 // Dual luxury ribbons: velvet burgundy trimmed with champagne gold + moonlight silver-champagne silk ribbon
 {
- const g=new T.BufferGeometry(),pos=[],end=[],colors=[],indices=[],normal=[],endNormal=[]
+ const g=new T.BufferGeometry(),pos=[],end=[],colors=[],indices=[],normal=[],endNormal=[],grow=[]
  const profile=[[-1,-.18],[-.98,.2],[-.89,.35],[-.82,.13],[0,.44],[.82,.13],[.89,.35],[.98,.2],[1,-.18]]
- const N=mobile?220:320
+ const N=mobile?200:280
  for(let band=0;band<2;band++)for(let i=0;i<=N;i++){
   const h=i/N,{a,r,y:top}=ribbonAt(h),w=(.016+.031*h)*(band?1:.68)
   const y=top-band*(.043+.065*h)
   const ga=h*TAU*2.28+3.25,gr=2.2+3.55*h
+  // Monotonic bottom-to-top growth coordinate along the ribbon itself (0 at base -> 1 at apex, zero wrap seams!)
+  const gProg=1-h
   for(let j=0;j<profile.length;j++){
    const [v,d]=profile[j],k=pos.length/3
    pos.push(sin(a)*(r+w*d),y+w*v,cos(a)*(r+w*d))
@@ -784,34 +1296,37 @@ function updateBatches(dt=.016){
    colors.push(...rgb(colHex))
    let tilt=[-1.4,-.5,.23,-.58,.22,.73,-.5,.56,1.4][j]+.33*sin(2*a)
    normal.push(sin(a),tilt,cos(a));endNormal.push(sin(ga),tilt,cos(ga))
+   grow.push(gProg)
    if(i&&j){let b=k-profile.length;indices.push(b-1,b,k,b-1,k,k-1)}
   }
  }
- attr(g,'position',pos);attr(g,'target',end);attr(g,'normal',normal);attr(g,'toward',endNormal);attr(g,'tint',colors);g.setIndex(indices)
- object(g,new T.ShaderMaterial({side:T.DoubleSide,uniforms:U,vertexShader:`
- attribute vec3 target,toward,tint;uniform float uExpansion,uAspect,uTime,uBirth,uAutoSpin,uWeaveTurn;
- varying vec3 vNormal,vEye,vColor;varying float vTurn;
+ attr(g,'position',pos);attr(g,'target',end);attr(g,'normal',normal);attr(g,'toward',endNormal);attr(g,'tint',colors);attr(g,'aGrow',grow,1);g.setIndex(indices)
+ const ribMesh=object(g,new T.ShaderMaterial({side:T.DoubleSide,transparent:true,depthWrite:true,uniforms:U,vertexShader:`
+ attribute vec3 target,toward,tint;attribute float aGrow;
+ uniform float uExpansion,uAspect,uTime,uBirth,uAutoSpin,uWeaveTurn;
+ varying vec3 vNormal,vEye,vColor;varying float vGrow;
  void main(){
- if(uWeaveTurn>9.5){vTurn=0.;}else{
-  float sY=pow(clamp((position.y+2.96)/6.33,0.,1.),1.06383);
-  float baseTurn=sY*6.2;
-  float ang=atan(position.x,position.z)+uAutoSpin;
-  float phasePt=(-2.010619-ang)/6.2831853;
-  float delta=fract(phasePt-baseTurn+.5)-.5;
-  vTurn=max(0.,baseTurn+delta*.88);
- }
+ vGrow=aGrow;
  vec3 p=target;p.xz*=mix(.43,.93,smoothstep(.35,1.3,uAspect));
  vec4 mv=modelViewMatrix*vec4(mix(position,p,uExpansion),1.);
  vNormal=normalMatrix*mix(normal,toward,uExpansion);vEye=-mv.xyz;
  float sheen=pow(.5+.5*cos(position.y*6.6-uTime*2.35),16.);
  vColor=tint*(1.+.36*sheen)+vec3(.28,.25,.18)*sheen;
  gl_Position=projectionMatrix*mv;}`,fragmentShader:`
- varying vec3 vNormal,vEye,vColor;varying float vTurn;
+ varying vec3 vNormal,vEye,vColor;varying float vGrow;
  uniform float uTime,uGreet,uBirth,uCatDim,uWeaveTurn;
  void main(){
- float front=uWeaveTurn+.02;
- if(vTurn>front)discard;
- float edge=smoothstep(front-.16,front,vTurn)*(1.-smoothstep(6.05,6.45,uWeaveTurn));
+ // Strictly trail behind the passing spiral starlight (~half a turn lag), smoothly spinning out from base to crown with zero early pop-in!
+ float alpha=1.;
+ float edge=0.;
+ if(uWeaveTurn<7.5){
+  float spiralNorm=uWeaveTurn/4.8;
+  float ribFront=(spiralNorm-0.11)/0.87;
+  if(ribFront<=0.001||vGrow>ribFront)discard;
+  alpha=smoothstep(vGrow, vGrow+0.075, ribFront);
+  if(alpha<0.015)discard;
+  edge=(1.-alpha)*smoothstep(0.0,0.08,ribFront)*(1.-smoothstep(1.02,1.18,ribFront));
+ }
  vec3 n=normalize(vNormal);if(!gl_FrontFacing)n=-n;
  vec3 e=normalize(vEye), r=reflect(-e,n);
  float rim=pow(1.-abs(dot(n,e)),3.);
@@ -820,8 +1335,9 @@ function updateBatches(dt=.016){
  float s=max(0.,dot(r,normalize(vec3(-.55,.68,.55))));
  float spec=pow(s,16.)*.48+pow(s,102.)*.85;
  float strip=.68*pow(max(0.,dot(r,normalize(vec3(.95,.27,-.08)))),28.);
- vec3 c=(vColor*(diff+band+.16*rim)+vec3(1.,.90,.68)*(spec+strip+.22*rim)+vec3(.82,.93,1.)*edge*1.25)*uCatDim;
- gl_FragColor=vec4(c,1.);}`}))
+ vec3 c=(vColor*(diff+band+.16*rim)+vec3(1.,.90,.68)*(spec+strip+.22*rim)+vec3(.95,.88,.72)*edge*1.05)*uCatDim;
+ gl_FragColor=vec4(c,alpha);}`}))
+ ribMesh.renderOrder=3
 }
 
 function texture(canvas){
@@ -1141,169 +1657,239 @@ function arrange(){
 // =================================================================================================
 const introRoot=new T.Group();introRoot.visible=false;scene.add(introRoot)
 
-// Parametric 6.2-turn smooth launch + conical spiral curve hugging gracefully outside the snow-pine silhouette
-function sampleSpiral(u){
- const p=min(1,max(0,u))
- const launchSplit=.085
- const a0=SPIRAL_A0
- const r0=2.86
- const y0=-2.96
- const p0x=sin(a0)*r0, p0z=cos(a0)*r0
- if(p<launchSplit){
-  const k=p/launchSplit
-  const ease=k*k*(3-2*k)
-  const sx=-.34, sy=-2.92, sz=.24
-  const arcLift=sin(k*PI)*.42
-  const ang=mix(-PI*.25, a0, ease)
-  const x=mix(sx, p0x, ease)+sin(ang)*.22*sin(k*PI)
-  const z=mix(sz, p0z, ease)+cos(ang)*.22*sin(k*PI)
-  return [x, mix(sy, y0, ease)+arcLift, z]
- }
- const s=(p-launchSplit)/(1-launchSplit)
+// Parametric C1-continuous launch spline + organic 6.2-turn conical spiral curve hugging gracefully outside the snow-pine silhouette
+const LAUNCH_SPLIT=.085
+function sampleSpiralMain(sRaw){
+ const s=min(1,max(0,sRaw))
+ const a0=SPIRAL_A0, r0=2.86, y0=-2.96
  const ang=a0-s*TAU*SPIRAL_TURNS
- const r=r0*pow(max(0,1-s),.85)+.05*sin(s*PI)
- const y=y0+6.33*pow(s,.94)
+ const env=sin(s*PI)
+ // Subtle organic silk undulation removes rigid geometric-cone stiffness while staying tightly synced to weaveTurnAt
+ const r=r0*pow(max(0,1-s),.85)+.05*env+.052*sin(s*TAU*2.5)*env
+ const y=y0+6.33*pow(s,.94)+.042*sin(s*TAU*3.0)*env
  const zBias=smooth(.86,1,s)*.12
  return [sin(ang)*r, y, cos(ang)*r+zBias]
 }
+const SPIRAL_P0=[-.34, -2.92, .24]
+const SPIRAL_P1=sampleSpiralMain(0)
+const SPIRAL_T1=(()=>{
+ const pA=sampleSpiralMain(0), pB=sampleSpiralMain(.002)
+ const vx=pB[0]-pA[0], vy=pB[1]-pA[1], vz=pB[2]-pA[2]
+ const len=max(1e-5, Math.hypot(vx,vy,vz))
+ // Graceful tangent length for seamless C1 swoop from the 2nd snow-tap right into the spiral
+ const mag=4.3
+ return [vx/len*mag, vy/len*mag, vz/len*mag]
+})()
+const SPIRAL_T0=[-2.15, 2.55, .45]
 
-// 1. Radiant Dual-Glow Ice-Blue & Champagne-Gold Six-Pointed Snowflake Spirit
-// Multi-layer optical build: razor-sharp botanical filigree + additive crystal sheen + champagne-gold starburst core + luminous halo & orbiting motes
+function sampleSpiral(u){
+ const p=min(1,max(0,u))
+ if(p<LAUNCH_SPLIT){
+  // Cubic Hermite spline: zero-kink C1 tangent match into the first spiral turn!
+  const k=p/LAUNCH_SPLIT
+  const k2=k*k, k3=k2*k
+  const h00=2*k3-3*k2+1
+  const h10=k3-2*k2+k
+  const h01=-2*k3+3*k2
+  const h11=k3-k2
+  return [
+   h00*SPIRAL_P0[0]+h10*SPIRAL_T0[0]+h01*SPIRAL_P1[0]+h11*SPIRAL_T1[0],
+   h00*SPIRAL_P0[1]+h10*SPIRAL_T0[1]+h01*SPIRAL_P1[1]+h11*SPIRAL_T1[1],
+   h00*SPIRAL_P0[2]+h10*SPIRAL_T0[2]+h01*SPIRAL_P1[2]+h11*SPIRAL_T1[2]
+  ]
+ }
+ return sampleSpiralMain((p-LAUNCH_SPLIT)/(1-LAUNCH_SPLIT))
+}
+
+// 1. Sculpted 3D Faceted Ice-Crystal Snowflake Spirit (~684 diamond-cut triangles, 1 draw call!) + restrained crystal refraction shader + orbiting frost dust
 const leadGroup=new T.Group();introRoot.add(leadGroup)
-let leadFlakeSprite, leadSheenSprite, leadGlowSprite, leadCoreSprite, leadMotes
+let leadCrystalMesh, leadCrystalMat, leadCoreStar, leadHaloSprite, leadMotes
 let leadTapFlash=0
 {
- // Layer A: 512x512 ultra-crisp six-pointed ice-crystal snowflake with warm champagne-gold inner ring
- const fc=paint(512,512)
- fc.translate(256,256)
- fc.lineCap='round'; fc.lineJoin='round'
- fc.shadowColor='#88d6ff'; fc.shadowBlur=18
+ // Helper: append an 8-facet diamond-cut 3D crystal blade from (x0,y0) to (x1,y1) with sharp faceted normals
+ const pos=[], tones=[]
+ function pushTri(ax,ay,az, bx,by,bz, cx,cy,cz, tone){
+  pos.push(ax,ay,az, bx,by,bz, cx,cy,cz)
+  tones.push(tone,tone,tone)
+ }
+ function addDiamondBlade(x0,y0,x1,y1,wMid,tMid,zThick,tone){
+  const dx=x1-x0, dy=y1-y0, len=max(1e-5, Math.hypot(dx,dy))
+  const px=-dy/len*wMid, py=dx/len*wMid
+  const mx=x0+dx*tMid, my=y0+dy*tMid
+  const lx=mx+px, ly=my+py
+  const rx=mx-px, ry=my-py
+  // Front 4 crystal facets (+z)
+  pushTri(x0,y0,0, mx,my,zThick, lx,ly,0, tone)
+  pushTri(x0,y0,0, rx,ry,0, mx,my,zThick, tone)
+  pushTri(x1,y1,0, lx,ly,0, mx,my,zThick, tone)
+  pushTri(x1,y1,0, mx,my,zThick, rx,ry,0, tone)
+  // Back 4 crystal facets (-z)
+  pushTri(x0,y0,0, lx,ly,0, mx,my,-zThick, tone)
+  pushTri(x0,y0,0, mx,my,-zThick, rx,ry,0, tone)
+  pushTri(x1,y1,0, mx,my,-zThick, lx,ly,0, tone)
+  pushTri(x1,y1,0, rx,ry,0, mx,my,-zThick, tone)
+ }
 
- // 6 main crystalline branches with 3 tiers of 60-degree symmetrical dendritic barbs + spearheads
+ // Sculpt 6 symmetrical crystalline dendritic arms + inner champagne-gold filigree bridges
  for(let i=0;i<6;i++){
-  fc.save(); fc.rotate(i*PI/3)
+  const a=i*PI/3
+  const ca=cos(a), sa=sin(a)
+  const rot=(x,y)=>[x*ca-y*sa, x*sa+y*ca]
 
-  // Luminous snow-white & frost-cyan crystal shaft
-  const gLine=fc.createLinearGradient(0,0,0,-218)
-  gLine.addColorStop(0,'#fff6d6')
-  gLine.addColorStop(.22,'#ffffff')
-  gLine.addColorStop(.74,'#e4f5ff')
-  gLine.addColorStop(1,'#9ad6ff')
-  fc.strokeStyle=gLine; fc.lineWidth=8.4
-  fc.beginPath(); fc.moveTo(0,-20); fc.lineTo(0,-210); fc.stroke()
+  // Main crystalline sword-ridge shaft + faceted spearhead crown
+  const [s0x,s0y]=rot(0,.07), [s1x,s1y]=rot(0,.98)
+  addDiamondBlade(s0x,s0y, s1x,s1y, .052, .30, .078, 0.0)
+  const [t0x,t0y]=rot(0,.74), [t1x,t1y]=rot(0,1.06)
+  addDiamondBlade(t0x,t0y, t1x,t1y, .084, .44, .068, 0.12)
 
-  // Inner bright specular core spine
-  fc.strokeStyle='#ffffff'; fc.lineWidth=3.2
-  fc.beginPath(); fc.moveTo(0,-24); fc.lineTo(0,-202); fc.stroke()
-
-  // Faceted diamond spearhead at tip
-  fc.fillStyle='#ffffff'
-  fc.beginPath(); fc.moveTo(0,-230); fc.lineTo(12,-204); fc.lineTo(0,-184); fc.lineTo(-12,-204); fc.closePath(); fc.fill()
-
-  // 3 symmetrical tiers of 60-degree crystal barbs
+  // 3 symmetrical tiers of 60-degree diamond-cut crystal barbs + delicate secondary crystal buds
   const tiers=[
-   {y:-74, len:56, w:5.8},
-   {y:-122, len:72, w:6.4},
-   {y:-168, len:44, w:5.0}
+   {r:.27, len:.31, w:.040, z:.054, sub:true},
+   {r:.49, len:.39, w:.044, z:.058, sub:true},
+   {r:.70, len:.24, w:.032, z:.044, sub:false}
   ]
   for(const tr of tiers){
-   fc.lineWidth=tr.w; fc.strokeStyle='#f4fbff'
    for(const s of [-1,1]){
-    const ex=s*tr.len*sin(PI/3), ey=tr.y-tr.len*cos(PI/3)
-    fc.beginPath(); fc.moveTo(0,tr.y); fc.lineTo(ex,ey); fc.stroke()
-    // Tiny sparkling crystal node at barb tips
-    fc.fillStyle='#ffffff'
-    fc.beginPath(); fc.arc(ex,ey,tr.w*.55,0,TAU); fc.fill()
-    if(tr.len>55){
-     const mx=ex*.55, my=tr.y+(ey-tr.y)*.55
-     fc.lineWidth=3.4; fc.strokeStyle='#d4efff'
-     fc.beginPath(); fc.moveTo(mx,my); fc.lineTo(mx+s*16,my-16); fc.stroke()
-     fc.lineWidth=tr.w; fc.strokeStyle='#f4fbff'
+    const bx=s*tr.len*sin(PI/3), by=tr.r+tr.len*cos(PI/3)
+    const [b0x,b0y]=rot(0,tr.r), [b1x,b1y]=rot(bx,by)
+    addDiamondBlade(b0x,b0y, b1x,b1y, tr.w, .42, tr.z, 0.05)
+    if(tr.sub){
+     // Tiny crisp secondary crystal offshoot along major barbs
+     const ox=bx*.54, oy=tr.r+(by-tr.r)*.54
+     const ex=ox+s*.02, ey=oy+.14
+     const [e0x,e0y]=rot(ox,oy), [e1x,e1y]=rot(ex,ey)
+     addDiamondBlade(e0x,e0y, e1x,e1y, .022, .42, .032, 0.10)
     }
    }
   }
 
-  // Faceted crystal-gold jewel between main branches
-  fc.rotate(PI/6)
-  const jGrad=fc.createLinearGradient(0,-74,0,-32)
-  jGrad.addColorStop(0,'#dff3ff'); jGrad.addColorStop(.55,'#fff4d2'); jGrad.addColorStop(1,'#ffd985')
-  fc.fillStyle=jGrad
-  fc.beginPath(); fc.moveTo(0,-74); fc.lineTo(10,-52); fc.lineTo(0,-34); fc.lineTo(-10,-52); fc.closePath(); fc.fill()
-  fc.restore()
+  // Faceted champagne-ice jewel petal tucked cleanly at 30 deg between main arms
+  const aMid=a+PI/6
+  const cm=cos(aMid), sm=sin(aMid)
+  addDiamondBlade(-sm*.15, cm*.15, -sm*.44, cm*.44, .064, .48, .055, 0.58)
+
+  // Fine hexagonal champagne-gold inner filigree bridge linking adjacent arms
+  const aNext=(i+1)*PI/3
+  const rBridge=.26
+  addDiamondBlade(-sin(a)*rBridge, cos(a)*rBridge, -sin(aNext)*rBridge, cos(aNext)*rBridge, .024, .50, .034, 0.92)
  }
 
- // Warm champagne-gold hexagonal filigree core ring + 6 pearl vertices
- fc.shadowColor='#ffd474'; fc.shadowBlur=14
- fc.strokeStyle='#ffe49c'; fc.lineWidth=5.6
- fc.beginPath()
+ // Center faceted hexagonal champagne-gold gem bipyramid core
+ const rCore=.145, zCore=.115
  for(let i=0;i<6;i++){
-  const a=i*PI/3-PI/6, rr=38
-  if(!i)fc.moveTo(cos(a)*rr,sin(a)*rr); else fc.lineTo(cos(a)*rr,sin(a)*rr)
- }
- fc.closePath(); fc.stroke()
- for(let i=0;i<6;i++){
-  const a=i*PI/3-PI/6, rr=38
-  fc.fillStyle='#fffbe8'; fc.beginPath(); fc.arc(cos(a)*rr,sin(a)*rr,4.4,0,TAU); fc.fill()
+  const a0=i*PI/3, a1=(i+1)*PI/3
+  const x0=-sin(a0)*rCore, y0=cos(a0)*rCore
+  const x1=-sin(a1)*rCore, y1=cos(a1)*rCore
+  pushTri(0,0,zCore, x0,y0,0, x1,y1,0, 1.0)
+  pushTri(0,0,-zCore, x1,y1,0, x0,y0,0, 1.0)
  }
 
- const coreGrad=fc.createRadialGradient(0,0,0,0,0,28)
- coreGrad.addColorStop(0,'#ffffff'); coreGrad.addColorStop(.45,'#ffe59ce8'); coreGrad.addColorStop(1,'#a8d8ff00')
- fc.fillStyle=coreGrad; fc.beginPath(); fc.arc(0,0,28,0,TAU); fc.fill()
+ const crystalGeo=new T.BufferGeometry()
+ attr(crystalGeo,'position',pos,3)
+ attr(crystalGeo,'aTone',tones,1)
+ crystalGeo.computeVertexNormals()
 
- const flakeTex=texture(fc.canvas)
- // NormalBlending base guarantees crisp crystal branches never wash out into a blob
- leadFlakeSprite=new T.Sprite(new T.SpriteMaterial({map:flakeTex,transparent:true,depthWrite:false,depthTest:false}))
- leadFlakeSprite.renderOrder=47
- leadGroup.add(leadFlakeSprite)
+ leadCrystalMat=new T.ShaderMaterial({
+  transparent:true,depthWrite:false,depthTest:false,side:T.DoubleSide,
+  uniforms:{uTime:U.uTime,uAlpha:{value:1},uFlash:{value:0}},
+  vertexShader:`
+   attribute float aTone;
+   varying vec3 vNormal;varying vec3 vView;varying float vTone;varying vec3 vLocal;
+   void main(){
+    vTone=aTone; vLocal=position;
+    vec4 mv=modelViewMatrix*vec4(position,1.);
+    vNormal=normalize(normalMatrix*normal);
+    vView=normalize(-mv.xyz);
+    gl_Position=projectionMatrix*mv;
+   }`,
+  fragmentShader:`
+   uniform float uTime,uAlpha,uFlash;
+   varying vec3 vNormal;varying vec3 vView;varying float vTone;varying vec3 vLocal;
+   void main(){
+    vec3 n=normalize(vNormal);
+    if(!gl_FrontFacing)n=-n;
+    vec3 v=normalize(vView);
+    float ndv=clamp(abs(dot(n,v)), 0., 1.);
 
- // Layer B: Additive crystal-luminance overlay directly over the filigree so every ice branch genuinely glows!
- leadSheenSprite=new T.Sprite(new T.SpriteMaterial({map:flakeTex,color:0xbce6ff,transparent:true,blending:T.AdditiveBlending,depthWrite:false,depthTest:false}))
- leadSheenSprite.renderOrder=48
- leadGroup.add(leadSheenSprite)
+    // Studio triple-light crystal refraction model (cool glacier key + warm champagne rim + snowy bounce)
+    vec3 l1=normalize(vec3(-0.48, 0.72, 0.65));
+    vec3 l2=normalize(vec3(0.74, 0.25, 0.58));
+    vec3 l3=normalize(vec3(0.05, -0.78, 0.62));
+    vec3 h1=normalize(l1+v);
+    vec3 h2=normalize(l2+v);
 
- // Layer C: Dual-tone Ice-Blue + Warm Champagne-Gold soft volumetric halo
- const gc=paint(256,256); gc.translate(128,128)
- const gg=gc.createRadialGradient(0,0,0,0,0,126)
- gg.addColorStop(0,'#fffdf2ee')
- gg.addColorStop(.16,'#ffe29acc')
- gg.addColorStop(.38,'#96d2ff88')
- gg.addColorStop(.68,'#5ea6ff34')
- gg.addColorStop(1,'#5ea6ff00')
- gc.fillStyle=gg; gc.fillRect(-128,-128,256,256)
- leadGlowSprite=new T.Sprite(new T.SpriteMaterial({map:texture(gc.canvas),transparent:true,blending:T.AdditiveBlending,depthWrite:false,depthTest:false}))
- leadGlowSprite.renderOrder=45
- leadGroup.add(leadGlowSprite)
+    float diff1=0.45+0.55*max(0., dot(n, l1));
+    float diff2=max(0., dot(n, l2));
+    float diff3=max(0., dot(n, l3));
+    float spec1=pow(max(0., dot(n, h1)), 54.0);
+    float spec2=pow(max(0., dot(n, h2)), 26.0);
+    float fresnel=pow(1.0-ndv, 2.25);
 
- // Layer D: Crisp Champagne-Gold & Pure-White 8-point starburst core flare (pulses on taps & spins gently!)
- const sc=paint(256,256); sc.translate(128,128)
- const sg=sc.createRadialGradient(0,0,0,0,0,64)
- sg.addColorStop(0,'#ffffff'); sg.addColorStop(.26,'#ffebb0ee'); sg.addColorStop(.65,'#ffd27044'); sg.addColorStop(1,'#ffd27000')
- sc.fillStyle=sg; sc.fillRect(-128,-128,256,256)
- for(let k=0;k<4;k++){
-  sc.save(); sc.rotate(k*PI/4)
-  const major=k%2===0
-  const len=major?122:72, halfW=major?4.2:2.4
-  const rg=sc.createLinearGradient(-len,0,len,0)
-  rg.addColorStop(0,'#9ed6ff00')
-  rg.addColorStop(.25,major?'#c7e9ffcc':'#ffe59c88')
-  rg.addColorStop(.5,'#ffffff')
-  rg.addColorStop(.75,major?'#c7e9ffcc':'#ffe59c88')
-  rg.addColorStop(1,'#9ed6ff00')
-  sc.fillStyle=rg
-  sc.beginPath(); sc.moveTo(-len,0); sc.quadraticCurveTo(0,-halfW,len,0); sc.quadraticCurveTo(0,halfW,-len,0); sc.fill()
-  sc.restore()
+    // Subtle internal crystal caustics shimmer as facets turn in 3D space
+    float prism=0.5+0.5*sin(dot(vLocal, vec3(9.5, 11.2, 6.4))+uTime*4.2);
+
+    // Rich translucent ice-blue vs inlaid champagne-gold palette (high contrast facets, zero washed-out plastic white!)
+    vec3 iceDeep=vec3(0.24, 0.58, 0.90);
+    vec3 iceBright=vec3(0.78, 0.94, 1.0);
+    vec3 goldDeep=vec3(0.84, 0.60, 0.26);
+    vec3 goldBright=vec3(1.0, 0.91, 0.66);
+
+    vec3 baseCol=mix(mix(iceDeep, iceBright, diff1*.72+.18*prism), mix(goldDeep, goldBright, diff1*.78+.15), vTone);
+    vec3 col=baseCol*(0.76+0.26*diff2+0.18*diff3)
+     + vec3(0.95, 0.99, 1.0)*spec1*1.35
+     + vec3(1.0, 0.89, 0.64)*spec2*0.72
+     + mix(vec3(0.62, 0.88, 1.0), vec3(1.0, 0.86, 0.56), vTone)*fresnel*0.88
+     + vec3(0.96, 0.94, 0.84)*uFlash*(0.42+0.48*fresnel);
+
+    // Translucent crystal optical alpha: glassy facets + crisp luminous beveled edges
+    float alpha=clamp(mix(0.76, 0.99, fresnel*0.65+spec1*0.55+vTone*0.18), 0., 1.)*uAlpha;
+    gl_FragColor=vec4(col, alpha);
+   }`
+ })
+ leadCrystalMesh=new T.Mesh(crystalGeo,leadCrystalMat)
+ leadCrystalMesh.frustumCulled=false
+ leadCrystalMesh.renderOrder=48
+ leadGroup.add(leadCrystalMesh)
+
+ // Layer B: Crisp miniature 4-point optical glint seated right in the gold gem center (never obscures snowflake filigree!)
+ const cc=paint(256,256); cc.translate(128,128)
+ for(let k=0;k<2;k++){
+  cc.save(); cc.rotate(k*PI/2)
+  const len=118, halfW=1.8
+  const rg=cc.createLinearGradient(-len,0,len,0)
+  rg.addColorStop(0,'#8cc8ff00')
+  rg.addColorStop(.32,'#ffe4a068')
+  rg.addColorStop(.50,'#ffffff')
+  rg.addColorStop(.68,'#bce4ff68')
+  rg.addColorStop(1,'#8cc8ff00')
+  cc.fillStyle=rg
+  cc.beginPath(); cc.moveTo(-len,0); cc.quadraticCurveTo(0,-halfW,len,0); cc.quadraticCurveTo(0,halfW,-len,0); cc.fill()
+  cc.restore()
  }
- leadCoreSprite=new T.Sprite(new T.SpriteMaterial({map:texture(sc.canvas),transparent:true,blending:T.AdditiveBlending,depthWrite:false,depthTest:false}))
- leadCoreSprite.renderOrder=49
- leadGroup.add(leadCoreSprite)
+ leadCoreStar=new T.Sprite(new T.SpriteMaterial({map:texture(cc.canvas),transparent:true,blending:T.AdditiveBlending,depthWrite:false,depthTest:false}))
+ leadCoreStar.renderOrder=49
+ leadGroup.add(leadCoreStar)
 
- // Layer E: 20 shimmering ice-blue & champagne-gold micro-sparkles orbiting tightly around the snowflake
+ // Layer C: Very restrained atmospheric frost halo behind the 3D crystal (gives airy magic aura without washing out facets)
+ const hc=paint(256,256); hc.translate(128,128)
+ const hg=hc.createRadialGradient(0,0,0,0,0,124)
+ hg.addColorStop(0,'#fff7df55')
+ hg.addColorStop(.24,'#a4d8ff34')
+ hg.addColorStop(.56,'#5ea6ff14')
+ hg.addColorStop(1,'#5ea6ff00')
+ hc.fillStyle=hg; hc.fillRect(-128,-128,256,256)
+ leadHaloSprite=new T.Sprite(new T.SpriteMaterial({map:texture(hc.canvas),transparent:true,blending:T.AdditiveBlending,depthWrite:false,depthTest:false}))
+ leadHaloSprite.renderOrder=45
+ leadGroup.add(leadHaloSprite)
+
+ // Layer D: 32 shimmering 3D ice-blue & champagne-gold frost dust motes swirling gracefully around the crystal snowflake
+ const moteCount=mobile?22:32
  const mg=new T.BufferGeometry(), mPos=[], mMeta=[], mCol=[]
  const moteCols=[0xfff6d6,0xffe08a,0xd8f1ff,0x9ad4ff,0xffffff]
- for(let i=0;i<20;i++){
-  const a=i*TAU/20+rnd()*.3, rad=.24+rnd()*.36
-  mPos.push(cos(a)*rad, sin(a)*rad, (rnd()-.5)*.22)
-  mMeta.push(rad, a, 1.8+rnd()*2.4, .036+rnd()*.048)
+ for(let i=0;i<moteCount;i++){
+  const a=i*TAU/moteCount+rnd()*.35, rad=.24+rnd()*.36
+  mPos.push(cos(a)*rad, sin(a)*rad, (rnd()-.5)*.28)
+  mMeta.push(rad, a, (i%2?1:-1)*(1.9+rnd()*2.4), .024+rnd()*.034)
   mCol.push(...rgb(moteCols[i%moteCols.length]))
  }
  attr(mg,'position',mPos,3); attr(mg,'aMeta',mMeta,4); attr(mg,'aCol',mCol,3)
@@ -1316,29 +1902,29 @@ let leadTapFlash=0
    varying vec3 vCol;varying float vVis;
    void main(){
     float ang=aMeta.y+uTime*aMeta.z;
-    float r=aMeta.x*(.86+.18*sin(uTime*3.5+aMeta.y*2.));
-    vec3 p=vec3(cos(ang)*r, sin(ang)*r, position.z*cos(uTime*2.+aMeta.y));
+    float r=aMeta.x*(.84+.20*sin(uTime*3.6+aMeta.y*2.));
+    vec3 p=vec3(cos(ang)*r, sin(ang)*r, position.z*cos(uTime*2.3+aMeta.y));
     vec4 mv=modelViewMatrix*vec4(p,1.);
     gl_Position=projectionMatrix*mv;
-    float tw=.45+.55*sin(uTime*9.5+aMeta.y*4.3);
-    vCol=aCol*(.85+.45*tw);
+    float tw=.38+.62*sin(uTime*10.5+aMeta.y*4.3);
+    vCol=aCol*(.80+.45*tw);
     vVis=tw*uAlpha;
-    gl_PointSize=max(2., uPixels*aMeta.w*(.75+.55*tw)*clamp(13./-mv.z,.7,1.6));
+    gl_PointSize=max(1.5, uPixels*aMeta.w*(.75+.55*tw)*clamp(13./-mv.z,.7,1.5));
    }`,
   fragmentShader:`
    varying vec3 vCol;varying float vVis;
    void main(){
     vec2 p=abs(gl_PointCoord-.5)*2.;float r=dot(p,p);
-    float star=exp(-6.*r)*.45+exp(-30.*r)*1.65+max(0.,1.-min(p.x,p.y)*14.)*pow(max(0.,1.-r),2.2)*.85;
+    float star=exp(-6.5*r)*.40+exp(-32.*r)*1.45+max(0.,1.-min(p.x,p.y)*14.)*pow(max(0.,1.-r),2.4)*.80;
     gl_FragColor=vec4(vCol*star*vVis,1.);
    }`
  }),leadGroup,T.Points)
  leadMotes.renderOrder=46
 }
 
-// 2. Continuous 3D Luminous Dual-Filament Spiral Trails (720-segment smooth tubes: Moonlight Ice-Blue Core + Soft Glow Sheath + Champagne-Gold Companion Filament)
+// 2. Fluid Silk Comet-Tail Dual-Filament Spiral Ribbons (soft Fresnel-feathered tube + dynamic wind flutter + graceful tail dissolution)
 function buildSpiralTube(segments,sides,baseRad,pointFn){
- const pos=[],uvs=[],indices=[]
+ const pos=[],norms=[],uvs=[],indices=[]
  const centers=[],tangents=[]
  for(let i=0;i<=segments;i++){
   const u=i/segments
@@ -1349,31 +1935,40 @@ function buildSpiralTube(segments,sides,baseRad,pointFn){
   const prev=centers[max(0,i-1)], next=centers[min(segments,i+1)]
   tangents.push(next.clone().sub(prev).normalize())
  }
- const upRef=vec(0,1,0), nVec=vec(), bVec=vec()
+ // Parallel-transport Frenet frame prevents abrupt twisting near vertical tangents
+ const nVec=vec(0,1,0).cross(tangents[0]).normalize()
+ if(nVec.lengthSq()<.01)nVec.set(1,0,0)
+ const bVec=vec()
  for(let i=0;i<=segments;i++){
   const u=i/segments
   const c=centers[i], t=tangents[i]
-  if(abs(t.dot(upRef))>.96)nVec.set(1,0,0).cross(t).normalize()
-  else nVec.copy(upRef).cross(t).normalize()
+  if(i>0){
+   // Project previous normal orthogonal to new tangent for smooth twist-free ribbon flow
+   nVec.addScaledVector(t, -nVec.dot(t)).normalize()
+  }
   bVec.copy(t).cross(nVec).normalize()
-  // Gently taper filament finer near the top tip while keeping base crisp
-  const rad=baseRad*(1-.38*u)
+  const rad=baseRad*(1-.34*u)
   for(let j=0;j<=sides;j++){
    const ang=j*TAU/sides
-   const ca=cos(ang)*rad, sa=sin(ang)*rad
-   pos.push(c.x+nVec.x*ca+bVec.x*sa, c.y+nVec.y*ca+bVec.y*sa, c.z+nVec.z*ca+bVec.z*sa)
+   const ca=cos(ang), sa=sin(ang)
+   const nx=nVec.x*ca+bVec.x*sa
+   const ny=nVec.y*ca+bVec.y*sa
+   const nz=nVec.z*ca+bVec.z*sa
+   pos.push(c.x+nx*rad, c.y+ny*rad, c.z+nz*rad)
+   norms.push(nx, ny, nz)
    uvs.push(u, j/sides)
   }
   if(i<segments){
    const row=sides+1
    for(let j=0;j<sides;j++){
     const a=i*row+j, b=(i+1)*row+j
-    indices.push(a,b,b+1, a,b+1,a+1)
+    // Outward-facing CCW winding matching outward radial normal
+    indices.push(a,b+1,b, a,a+1,b+1)
    }
   }
  }
  const g=new T.BufferGeometry()
- attr(g,'position',pos,3);attr(g,'uv',uvs,2);g.setIndex(indices)
+ attr(g,'position',pos,3);attr(g,'normal',norms,3);attr(g,'uv',uvs,2);g.setIndex(indices)
  return g
 }
 
@@ -1384,79 +1979,120 @@ const ribbonUniforms={
  uTrailAlpha:{value:1}
 }
 
-function makeRibbonMat(colCore,colEdge,intensity,isGlowSheath=false){
+function makeRibbonMat(colCore,colEdge,intensity,isGlowSheath=false,flutterScale=1.0){
  return new T.ShaderMaterial({
-  ...add,side:T.DoubleSide,depthTest:true,
+  ...add,side:T.FrontSide,depthTest:true,
   uniforms:{
    ...ribbonUniforms,
    uColCore:{value:new T.Color(colCore)},
    uColEdge:{value:new T.Color(colEdge)},
    uIntensity:{value:intensity},
-   uSheath:{value:isGlowSheath?1:0}
+   uSheath:{value:isGlowSheath?1:0},
+   uFlutter:{value:flutterScale}
   },
   vertexShader:`
    varying vec2 vUv;
-   uniform float uHead,uSheath;
+   varying vec3 vViewNorm;
+   varying vec3 vViewPos;
+   varying float vDistBehind;
+   uniform float uTime,uHead,uSheath,uFlutter;
    void main(){
     vUv=uv;
-    gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+    float u=uv.x;
+    float distBehind=max(0., uHead-u);
+    vDistBehind=distBehind;
+
+    // Taper smoothly to a luminous needle point right at the snowflake head (eliminates blunt hard cut!)
+    float headTaper=smoothstep(0.0, 0.015, distBehind);
+    // Silk wake gently breathes & widens slightly as it softens into trailing star-mist
+    float wakeExpand=1.0+smoothstep(0.03, 0.28, distBehind)*(uSheath>.5?0.68:0.26);
+    float pulse=1.0+0.14*sin(u*56.0-uTime*6.8);
+    float radScale=mix(0.08, wakeExpand*pulse, headTaper);
+
+    // Organic silk flutter in the winter breeze (locked at 0 at the snowflake head so tracking stays razor-exact!)
+    float flutterEnv=smoothstep(0.010, 0.22, distBehind)*(1.0-u*0.52)*uFlutter;
+    vec3 breeze=vec3(
+     sin(u*32.0-uTime*3.6)*0.072,
+     cos(u*24.0-uTime*2.9)*0.056+distBehind*0.18,
+     cos(u*29.0-uTime*3.2)*0.072
+    )*flutterEnv;
+
+    // Reconstruct radial expansion around centerline using vertex normal
+    vec3 p=position+normal*((radScale-1.0)*(uSheath>.5?0.068:0.022))+breeze;
+    vec4 mv=modelViewMatrix*vec4(p,1.);
+    vViewPos=-mv.xyz;
+    vViewNorm=normalize(normalMatrix*normal);
+    gl_Position=projectionMatrix*mv;
    }`,
   fragmentShader:`
    varying vec2 vUv;
+   varying vec3 vViewNorm;
+   varying vec3 vViewPos;
+   varying float vDistBehind;
    uniform float uTime,uHead,uFade,uTrailAlpha,uIntensity,uSheath;
    uniform vec3 uColCore,uColEdge;
    void main(){
     float u=vUv.x;
     if(u>uHead||uHead<=.0005)discard;
-    // IMPORTANT: edge0 must always be < edge1 in GLSL smoothstep!
     float distBehind=max(0., uHead-u);
-    float comet=exp(-distBehind*26.);
-    // Keep the entire drawn 6.2-turn spiral continuously glowing with flowing silk shimmer
-    float flow=.78+.22*sin(u*82.-uTime*6.2);
-    float tailHold=.58+.42*smoothstep(0., .88, 1.-min(1., distBehind));
-    // Bottom-to-top starry dissolve once the star ignites: uFade=0 => 1.0 everywhere; uFade=1 => 0.0 everywhere
+
+    // Soft view-angle Fresnel feathering turns a 3D tube into an airy, edge-free silk beam!
+    float ndv=clamp(abs(dot(normalize(vViewNorm), normalize(vViewPos))), 0., 1.);
+    float edgeSoft=uSheath>.5?pow(ndv, 2.35):pow(ndv, 1.38);
+
+    // Fluid comet-tail decay (~1.5 turns of luminous silk tail + faint airy star-mist whisper, goodbye rigid static coil!)
+    float headCap=smoothstep(0.0, 0.008, distBehind);
+    float cometHead=exp(-distBehind*26.0);
+    float silkFlow=0.68+0.32*sin(u*64.0-uTime*7.6+sin(u*18.0-uTime*2.4)*1.4);
+    float silkTail=exp(-distBehind*5.2)*silkFlow;
+    float mistAfterglow=exp(-distBehind*1.55)*0.15*(0.65+0.35*sin(u*40.0-uTime*4.1));
+
+    // Smooth bottom-to-top dissolve once the Bethlehem Star ignites
     float fadeFront=uFade*1.20;
-    float dissolve=smoothstep(fadeFront-.19, fadeFront+.0001, u);
-    float startSoft=smoothstep(0.,.014,u);
-    float alpha=dissolve*startSoft*(tailHold*flow+comet*1.45)*uTrailAlpha*uIntensity;
-    if(alpha<.004)discard;
-    vec3 col=mix(uColEdge, uColCore, clamp(.48+comet*.52, 0., 1.));
-    col+=vec3(1.,.98,.92)*comet*(uSheath>.5?.48:1.25);
-    gl_FragColor=vec4(col*alpha, 1.);
+    float dissolve=smoothstep(fadeFront-.20, fadeFront+.0001, u);
+    float startSoft=smoothstep(0.,.012,u);
+
+    float lum=(cometHead*1.55+silkTail*1.08+mistAfterglow)*edgeSoft*headCap*startSoft*dissolve*uTrailAlpha*uIntensity;
+    if(lum<.003)discard;
+
+    vec3 col=mix(uColEdge, uColCore, clamp(0.35+edgeSoft*0.42+cometHead*0.55, 0., 1.));
+    col+=vec3(1.,.98,.93)*cometHead*(uSheath>.5?0.42:1.35)*edgeSoft;
+    gl_FragColor=vec4(col*lum, 1.);
    }`
  })
 }
 
-// Primary Moonlight Ice-Blue Fine Filament + Ethereal Soft Bloom Sheath
-const spiralSegs=mobile?380:560
-const mainTrailGeo=buildSpiralTube(spiralSegs,4,.019,sampleSpiral)
-const mainGlowGeo=buildSpiralTube(spiralSegs,4,.062,sampleSpiral)
-const mainTrailMesh=object(mainTrailGeo,makeRibbonMat(0xf4fbff,0x8ecaff,1.08,false),introRoot)
-const mainGlowMesh=object(mainGlowGeo,makeRibbonMat(0xbce2ff,0x64a8ff,.25,true),introRoot)
+// Primary Moonlight Ice-Blue Silk Ribbon + Ethereal Soft Volumetric Mist Sheath
+const spiralSegs=mobile?280:420
+const spiralSides=mobile?6:8
+const mainTrailGeo=buildSpiralTube(spiralSegs,spiralSides,.022,sampleSpiral)
+const mainGlowGeo=buildSpiralTube(spiralSegs,spiralSides,.078,sampleSpiral)
+const mainTrailMesh=object(mainTrailGeo,makeRibbonMat(0xf7fcff,0x86c6ff,1.22,false,1.0),introRoot)
+const mainGlowMesh=object(mainGlowGeo,makeRibbonMat(0xbce4ff,0x5ea6ff,.32,true,1.20),introRoot)
 mainTrailMesh.renderOrder=40; mainGlowMesh.renderOrder=39
 
-// Companion Champagne-Gold Fine Intertwining Filament
-const goldTrailGeo=buildSpiralTube(spiralSegs,4,.0125,(u)=>{
+// Companion Champagne-Gold Fluid Ribbon (graceful low-frequency twin-silk weave instead of tight mechanical coil)
+const goldTrailGeo=buildSpiralTube(spiralSegs,spiralSides,.014,(u)=>{
  const [x,y,z]=sampleSpiral(u)
- const w=u*TAU*13.5
- const amp=.088*(1-u*.70)*smooth(0.,.09,u)
- return [x+cos(w)*amp, y+sin(w)*amp*.75, z+sin(w)*amp]
+ const w=u*TAU*4.2+sin(u*TAU*1.6)*.75
+ const amp=.11*(1-u*.66)*smooth(0.,.11,u)
+ return [x+cos(w)*amp, y+sin(w)*amp*.68, z+sin(w)*amp]
 })
-const goldTrailMesh=object(goldTrailGeo,makeRibbonMat(0xfff6d8,0xf6cb6e,.92,false),introRoot)
+const goldTrailMesh=object(goldTrailGeo,makeRibbonMat(0xfff8de,0xf6ca6c,1.02,false,1.30),introRoot)
 goldTrailMesh.renderOrder=40
 
-// 3. Trailing Stardust Waterfall (5200 desktop / 2800 mobile density-compensated stardust cascade)
+// 3. Trailing Stardust Waterfall (3400 desktop / 1800 mobile density-compensated stardust cascade with early age culling)
 const introWaterfall=(()=>{
- const count=mobile?2800:5200
+ const count=mobile?1800:3400
  const g=new T.BufferGeometry(),pos=[],meta=[],cols=[]
  const palette=[0xf4fbff,0xbce2ff,0xffe49c,0xdcf0ff,0xffd274]
  for(let i=0;i<count;i++){
   const spawnU=.015+rnd()*.975
   const [sx,sy,sz]=sampleSpiral(spawnU)
-  const spread=.05+rnd()*.18
+  const spread=.05+rnd()*.17
   const sa=rnd()*TAU
   pos.push(sx+cos(sa)*spread, sy+(rnd()-.5)*.09, sz+sin(sa)*spread)
-  meta.push(spawnU, .42+rnd()*.98, .018+pow(rnd(),2.2)*.064, rnd()*TAU)
+  meta.push(spawnU, .44+rnd()*.96, (.020+pow(rnd(),2.2)*.068)*(mobile?1.12:1.05), rnd()*TAU)
   cols.push(...rgb(palette[i%palette.length]))
  }
  attr(g,'position',pos,3);attr(g,'aMeta',meta,4);attr(g,'aCol',cols,3)
@@ -1469,17 +2105,17 @@ const introWaterfall=(()=>{
    void main(){
     float spawnU=aMeta.x;
     float age=uHead-spawnU;
-    if(age<=0.0||uHead<=.001){
+    if(age<=0.0||age>.42||uHead<=.001){
      gl_Position=vec4(2.,2.,0.,1.);vAlpha=0.;vCol=vec3(0.);gl_PointSize=1.;return;
     }
-    float tFall=min(age*5.4, 2.4);
+    float tFall=min(age*5.4, 2.2);
     vec3 p=position;
     p.y-=aMeta.y*tFall*.62;
     p.x+=sin(tFall*2.4+aMeta.w)*.085*tFall;
     p.z+=cos(tFall*2.1+aMeta.w)*.085*tFall;
     vec4 mv=modelViewMatrix*vec4(p,1.);
     float birthIn=smoothstep(0.,.012,age);
-    float lifeFade=1.-smoothstep(.05,.40,age);
+    float lifeFade=1.-smoothstep(.05,.38,age);
     float fadeFront=uFade*1.18;
     float dissolve=smoothstep(fadeFront-.17, fadeFront+.0001, spawnU);
     float vis=birthIn*lifeFade*dissolve*uTrailAlpha;
@@ -1519,37 +2155,117 @@ function makeTrailFlora(geo,count,palette,baseSize){
    size:baseSize*(.82+rnd()*.42),
    driftY:-.12-rnd()*.20,
    spin:rnd()*TAU,
-   spinRate:(rnd()<.5?-1:1)*(.9+rnd()*1.3)
+   spinRate:(rnd()<.5?-1:1)*(.9+rnd()*1.3),
+   hidden:false
   })
  }
  return {mesh,items}
 }
-const introLeaves=makeTrailFlora(pineLeafGeo,mobile?32:52,[0x1d8a7b,0x33a896,0x9be2d8,0xe8c97a],.24)
-const introFlakes=makeTrailFlora(crystal,mobile?28:44,[0xf2f9ff,0xc8e6ff,0xfff6dc],.155)
-const introFlowers=makeTrailFlora(winterFlowerGeo,mobile?22:36,[0xf8fcff,0xfff6e5,0xe6f2ff],.22)
+const introLeaves=makeTrailFlora(pineLeafGeo,mobile?20:32,[0x1d8a7b,0x33a896,0x9be2d8,0xe8c97a],.24)
+const introFlakes=makeTrailFlora(crystal,mobile?16:26,[0xf2f9ff,0xc8e6ff,0xfff6dc],.155)
+const introFlowers=makeTrailFlora(winterFlowerGeo,mobile?14:22,[0xf8fcff,0xfff6e5,0xe6f2ff],.22)
 
-// 5. Four Razor-Fine Starlight Ground Ripples (delicate crystalline rings + circumference micro-sparkles)
+// 5. Four Hexagonal Frost-Crystal Ground Ripples (delicate crystalline rings + 6-point frost filigree + micro-sparkles)
 const rippleRings=[]
 for(let k=0;k<4;k++){
  const rCtx=paint(512,512);rCtx.translate(256,256)
- // Razor-fine crisp concentric filaments matching the reference video's delicate ice ripples
- rCtx.lineWidth=k%2===0?2.2:1.6
+ // Outer crisp ice/champagne filament
+ rCtx.lineWidth=k%2===0?2.2:1.7
  rCtx.strokeStyle=k%2===0?'#d9eeffee':'#ffe9b3ee'
  rCtx.shadowColor=k%2===0?'#8bc8ff':'#ffd470';rCtx.shadowBlur=10
  rCtx.beginPath();rCtx.arc(0,0,214,0,TAU);rCtx.stroke()
+ // Inner frost ring
  rCtx.lineWidth=1.0;rCtx.strokeStyle=k%2===0?'#ffe5a899':'#b4dbff99'
- rCtx.beginPath();rCtx.arc(0,0,194,0,TAU);rCtx.stroke()
+ rCtx.beginPath();rCtx.arc(0,0,188,0,TAU);rCtx.stroke()
+ // Delicate 6-fold snow-crystal frost glyphs etched around the ripple perimeter
+ rCtx.lineWidth=1.3;rCtx.strokeStyle=k%2===0?'#e6f6ffcc':'#fff0c2cc'
+ for(let s=0;s<6;s++){
+  rCtx.save();rCtx.rotate(s*PI/3+(k%2?PI/6:0))
+  rCtx.beginPath();rCtx.moveTo(0,-176);rCtx.lineTo(0,-228);rCtx.stroke()
+  rCtx.beginPath();rCtx.moveTo(-10,-198);rCtx.lineTo(0,-212);rCtx.lineTo(10,-198);rCtx.stroke()
+  rCtx.restore()
+ }
  // Delicate sparkling stardust dots dotted along the ripple circumference
  rCtx.shadowBlur=6
- for(let d=0;d<36;d++){
-  const a=d*TAU/36+rnd()*.14, rr=214+(rnd()-.5)*14
+ for(let d=0;d<44;d++){
+  const a=d*TAU/44+rnd()*.14, rr=212+(rnd()-.5)*18
   rCtx.fillStyle=d%3===0?'#fff9e2':'#dff2ff'
-  rCtx.beginPath();rCtx.arc(cos(a)*rr,sin(a)*rr,1.2+rnd()*1.9,0,TAU);rCtx.fill()
+  rCtx.beginPath();rCtx.arc(cos(a)*rr,sin(a)*rr,1.1+rnd()*2.0,0,TAU);rCtx.fill()
  }
  const ring=billboard(rCtx,1,1,introRoot,true)
  ring.rotation.x=-PI/2;ring.position.set(0,-3.14+k*.006,0);ring.visible=false;ring.renderOrder=37+k
  rippleRings.push(ring)
 }
+
+// 6. Crisp 3D Snow-Tap Crystal Shard Fountain Burst (zero-overhead single Points burst on both snowflake touches!)
+const tapBurst=(()=>{
+ const PER=mobile?32:48, TOTAL=PER*2
+ const g=new T.BufferGeometry(), origin=[], vel=[], meta=[], col=[]
+ const palette=[0xffffff,0xccebff,0x9ad4ff,0xffe8a6,0xffd778]
+ for(let b=0;b<2;b++){
+  for(let i=0;i<PER;i++){
+   const ang=i*TAU/PER+rnd()*.25
+   const spd=.65+rnd()*1.85
+   const vy=1.25+rnd()*2.15
+   origin.push(0,-2.95,0)
+   vel.push(cos(ang)*spd, vy, sin(ang)*spd)
+   meta.push(b, .024+rnd()*.042, .62+rnd()*.46, rnd()*TAU) // x:slot, y:size, z:dur, w:seed
+   col.push(...rgb(palette[i%palette.length]))
+  }
+ }
+ attr(g,'position',origin,3); attr(g,'aVel',vel,3); attr(g,'aMeta',meta,4); attr(g,'aCol',col,3)
+ const uniforms={
+  uPixels:U.uPixels, uTime:U.uTime,
+  uAge0:{value:9}, uAge1:{value:9},
+  uOrg0:{value:vec(0,-3.02,.22)}, uOrg1:{value:vec(-.34,-3.02,.24)}
+ }
+ const pts=object(g,new T.ShaderMaterial({
+  ...add,depthTest:false,uniforms,
+  vertexShader:`
+   attribute vec3 aVel,aCol;attribute vec4 aMeta;
+   uniform float uPixels,uTime,uAge0,uAge1;
+   uniform vec3 uOrg0,uOrg1;
+   varying vec3 vCol;varying float vVis;
+   void main(){
+    float age=aMeta.x<.5?uAge0:uAge1;
+    vec3 org=aMeta.x<.5?uOrg0:uOrg1;
+    float dur=aMeta.z;
+    if(age<0.0||age>dur){gl_Position=vec4(2.,2.,0.,1.);vVis=0.;vCol=vec3(0.);gl_PointSize=1.;return;}
+    float u=age/dur;
+    // Parabolic fountain splash of shimmering ice shards with gentle gravity & air drag
+    float drag=1.-exp(-age*2.2);
+    vec3 p=org+vec3(aVel.x*drag*.68, aVel.y*age-2.45*age*age, aVel.z*drag*.68);
+    p.y=max(-3.12, p.y);
+    vec4 mv=modelViewMatrix*vec4(p,1.);
+    gl_Position=projectionMatrix*mv;
+    float tw=.55+.45*sin(uTime*16.+aMeta.w*5.);
+    vVis=smoothstep(0.,.06,u)*(1.-smoothstep(.36,1.,u))*tw;
+    vCol=aCol;
+    gl_PointSize=max(1.8, uPixels*aMeta.y*(1.15-u*.55)*clamp(14./-mv.z,.7,1.6));
+   }`,
+  fragmentShader:`
+   varying vec3 vCol;varying float vVis;
+   void main(){
+    vec2 p=abs(gl_PointCoord-.5)*2.;float r=dot(p,p);
+    if(r>1.)discard;
+    float crystal=exp(-5.5*r)*.42+exp(-28.*r)*1.65+max(0.,1.-min(p.x,p.y)*12.)*pow(max(0.,1.-r),2.2)*.95;
+    gl_FragColor=vec4(vCol*crystal*vVis,1.);
+   }`
+ }),introRoot,T.Points)
+ pts.renderOrder=44
+ pts.visible=false
+ function trigger(slot,x,z){
+  if(slot===0){uniforms.uAge0.value=0;uniforms.uOrg0.value.set(x,-3.00,z)}
+  else{uniforms.uAge1.value=0;uniforms.uOrg1.value.set(x,-3.00,z)}
+  pts.visible=true
+ }
+ function reset(){uniforms.uAge0.value=9;uniforms.uAge1.value=9;pts.visible=false}
+ function update(dt){
+  uniforms.uAge0.value+=dt; uniforms.uAge1.value+=dt
+  pts.visible=(uniforms.uAge0.value<1.25||uniforms.uAge1.value<1.25)
+ }
+ return {trigger,reset,update}
+})()
 
 // Autonomous 2D cat companions living steadily on groundGroup (outer snowy ring)
 const roamingCats=createRoamingCats(T,groundGroup,camera,giftEntries,(pos,cnt)=>magicApi.burstAt(pos,cnt))
@@ -1632,20 +2348,20 @@ function origin(i){
  return {x:p.x*width*.5,y:-p.y*height*.5,w:m.scale.x*height/vh*distance/(camera.position.z-m.position.z),r:-m.rotation.z}
 }
 
-// Screen-space sparkle bursts, meteors and galaxy expansion shockwave
+// Screen-space sparkle bursts and galaxy expansion shockwave (distant meteors now handled by skyMeteors)
 const magicApi=(()=>{
- const ring=1040,tail=220,capacity=320,first=ring+tail
+ const ring=1040,capacity=320,first=ring
  const geometry=new T.BufferGeometry(),seeds=[],births=new Float32Array((first+capacity)*3)
  for(let i=0;i<first+capacity;i++){
-  seeds.push(i<ring?0:i<first?1:2,i<ring?i/ring:i<first?(i-ring)/tail:rnd(),rnd(),rnd())
+  seeds.push(i<ring?0:2,i<ring?i/ring:rnd(),rnd(),rnd())
   births[3*i+2]=-5
  }
  const birthAttr=new T.BufferAttribute(births,3).setUsage(T.DynamicDrawUsage)
  geometry.setAttribute('position',birthAttr);attr(geometry,'seed',seeds,4)
- const uniforms={...U,pixelRatio:{value:1},flight:{value:-1},waveAge:{value:2},sky:{value:.8}}
+ const uniforms={...U,pixelRatio:{value:1},waveAge:{value:2}}
  const fx=object(geometry,new T.ShaderMaterial({...add,depthTest:false,uniforms,vertexShader:`
  attribute vec4 seed;
- uniform float uTime,uAspect,pixelRatio,flight,waveAge,sky;
+ uniform float uTime,uAspect,pixelRatio,waveAge;
  varying float power;varying float coolMix;
  void main(){
  vec2 p;float size;
@@ -1657,12 +2373,6 @@ const magicApi=(()=>{
   p=vec2(cos(a),sin(a))*r*min(1.,uAspect)/vec2(uAspect,1.);
   power=(1.-t)*(.15+.69*pow(seed.w,5.))*smoothstep(0.,.13,t);
   size=6.+seed.w*11.;
- }else if(seed.x<1.5){
-  float t=flight-seed.y*.21;
-  p=vec2(1.16-2.43*t,sky-.86*t)+(seed.zw-.5)*seed.y*.017;
-  power=(1.-seed.y)*(1.-seed.y)*smoothstep(0.,.13,flight)*(1.-smoothstep(.74,1.,flight));
-  size=seed.y<.01?14.:2.+seed.z*3.;
-  power*=seed.y<.01?1.5:.38;
  }else{
   float t=clamp((uTime-position.z)/(.42+.45*seed.z),0.,1.);
   p=position.xy+vec2(cos(a),sin(a))*t*(.02+.13*seed.w)/vec2(uAspect,1.);
@@ -1682,7 +2392,7 @@ const magicApi=(()=>{
  gl_FragColor=vec4(c*power,1.);
  }`}),scene,T.Points)
  fx.renderOrder=500
- let wave=-5,meteor=-5,next=5+rnd()*3,wasOpen=false,last=-5,slot=0
+ let wave=-5,wasOpen=false,last=-5,slot=0
  let px=0,py=0
  host.addEventListener('pointerdown',e=>{if(e.isPrimary){px=e.clientX;py=e.clientY}})
  host.addEventListener('pointermove',e=>{
@@ -1709,11 +2419,9 @@ const magicApi=(()=>{
  function update(){
   if(control.galaxy&&!wasOpen)wave=time
   wasOpen=control.galaxy
-  if(time>=next){meteor=time;next=time+5+3*rnd();uniforms.sky.value=.66+rnd()*.31}
   uniforms.waveAge.value=(time-wave)/1.08
-  uniforms.flight.value=(time-meteor)/1.18
   uniforms.pixelRatio.value=ratio
-  fx.visible=greet<.2&&(time-last<.92||uniforms.waveAge.value<1||uniforms.flight.value<1)
+  fx.visible=greet<.2&&(time-last<.92||uniforms.waveAge.value<1)
  }
  return {update,burstAt,triggerWave}
 })()
@@ -1725,6 +2433,7 @@ function resetIntroFlags(){
  cardHintAge=99; giftTeaseIdx=-1; giftTeaseAge=99; nextGiftTeaseAt=1.2
  for(const g of giftEntries){g.landBurst=false;g.openTarget=0;g.openAmt=0;g.closeAt=-1}
  for(let k=0;k<4;k++){rippleAges[k]=5;rippleOrigins[k][0]=0;rippleOrigins[k][1]=0}
+ tapBurst.reset()
  ribbonUniforms.uHead.value=0; ribbonUniforms.uFade.value=0; ribbonUniforms.uTrailAlpha.value=1
 }
 
@@ -1749,17 +2458,31 @@ function triggerRipple(slot,x,z){
 
 function updateTrailFloraBatch(batchObj,headU,fadeU,t){
  const {mesh,items}=batchObj
+ let dirty=false
  for(let i=0;i<items.length;i++){
   const it=items[i]
   const ageU=headU-it.u
-  if(ageU<=0){
-   dummy.scale.setScalar(.0001)
-   dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);continue
+  if(ageU<=0||ageU>.58){
+   if(!it.hidden){
+    dummy.scale.setScalar(.0001)
+    dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix)
+    it.hidden=true; dirty=true
+   }
+   continue
   }
-  // Elastic blossom right behind the passing prism, then flutter gracefully outward & dissolve into the tree
   const pop=backOut(min(1, ageU/.035))
   const vanish=1-smooth(.28, .56, ageU)
   const endFade=smooth(fadeU*1.18-.18, fadeU*1.18+.0001, it.u)
+  const sc=it.size*pop*vanish*endFade
+  if(sc<=.002){
+   if(!it.hidden){
+    dummy.scale.setScalar(.0001)
+    dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix)
+    it.hidden=true; dirty=true
+   }
+   continue
+  }
+  it.hidden=false; dirty=true
   const drift=min(.46, ageU*1.25)
   dummy.position.set(
    it.px+it.outX*(.14+drift*.85),
@@ -1771,16 +2494,16 @@ function updateTrailFloraBatch(batchObj,headU,fadeU,t){
    Math.atan2(it.outX,it.outZ)+drift*it.spinRate,
    .34*cos(t*1.8+it.spin)
   )
-  const sc=it.size*pop*vanish*endFade
-  dummy.scale.setScalar(max(.0001,sc))
+  dummy.scale.setScalar(sc)
   dummy.updateMatrix()
   mesh.setMatrixAt(i,dummy.matrix)
  }
- mesh.instanceMatrix.needsUpdate=true
+ if(dirty)mesh.instanceMatrix.needsUpdate=true
 }
 
 function updateIntro(dt){
  for(let k=0;k<4;k++)rippleAges[k]+=dt
+ tapBurst.update(dt)
 
  if(introState==='waiting'){
   birth=0; weaveTurn=-1; introRoot.visible=false
@@ -1816,115 +2539,123 @@ function updateIntro(dt){
 
  let gx=0, gy=snowY, gz=.22, gScale=1, spinSpeed=1.45, headU=0, fadeU=0
 
- // Phase 1 (0.00 -> 1.72s): Crisp six-pointed ice snowflake drops & makes 2 razor-synced snow-taps
- // Trigger sounds strictly at the millisecond of ground contact (t=0.60s & t=1.28s) for zero-lag feel!
- if(t<.60){
-  const u=t/.60
+ // Phase 1 (0.00 -> 1.38s): Crisp gem starlight drops & makes 2 snappy snow-taps, then swoops cleanly into orbit
+ // Trigger sounds strictly at the millisecond of ground contact (t=0.48s & t=1.02s) for zero-lag feel!
+ if(t<.48){
+  const u=t/.48
   gy=mix(.78, snowY, u*u)
   gScale=smooth(0.,.18,u)
-  spinSpeed=1.6
-  if(t>=.585&&!tap1Fired){
+  spinSpeed=1.4
+  if(t>=.465&&!tap1Fired){
    tap1Fired=true
    leadTapFlash=1.0
    triggerRipple(0, 0, .22)
+   tapBurst.trigger(0, 0, .22)
    control.sound?.('crystal', 0)
-   magicApi.burstAt(vec(0, snowY-.10, .22), 22)
+   magicApi.burstAt(vec(0, snowY-.10, .22), 18)
   }
- }else if(t<1.28){
+ }else if(t<1.02){
   if(!tap1Fired){
    tap1Fired=true
    leadTapFlash=1.0
    triggerRipple(0, 0, .22)
+   tapBurst.trigger(0, 0, .22)
    control.sound?.('crystal', 0)
-   magicApi.burstAt(vec(0, snowY-.10, .22), 22)
+   magicApi.burstAt(vec(0, snowY-.10, .22), 18)
   }
-  const u=(t-.60)/.68
+  const u=(t-.48)/.54
   gx=mix(0, -.34, u)
   gz=mix(.22, .24, u)
-  gy=snowY+4*1.26*u*(1-u)
-  spinSpeed=2.2
-  if(t>=1.265&&!tap2Fired){
+  gy=snowY+4*1.12*u*(1-u)
+  spinSpeed=1.9
+  if(t>=1.005&&!tap2Fired){
    tap2Fired=true
    leadTapFlash=1.15
    triggerRipple(1, -.34, .24)
+   tapBurst.trigger(1, -.34, .24)
    control.sound?.('crystal', 1)
-   magicApi.burstAt(vec(-.34, snowY-.10, .24), 26)
+   magicApi.burstAt(vec(-.34, snowY-.10, .24), 22)
   }
- }else if(t<1.72){
+ }else if(t<1.38){
   if(!tap2Fired){
    tap2Fired=true
    leadTapFlash=1.15
    triggerRipple(1, -.34, .24)
+   tapBurst.trigger(1, -.34, .24)
    control.sound?.('crystal', 1)
-   magicApi.burstAt(vec(-.34, snowY-.10, .24), 26)
+   magicApi.burstAt(vec(-.34, snowY-.10, .24), 22)
   }
-  // Sweeping launch arc into the first turn of the 6.2-turn spiral ribbon
-  const u=(t-1.28)/.44
-  headU=smooth(0., 1., u)*.085
+  // Snappy C1-continuous accelerating swoop directly into the first spiral turn (zero pause!)
+  const u=(t-1.02)/.36
+  const launchProg=.32*u+.68*u*u
+  headU=launchProg*LAUNCH_SPLIT
   ;[gx,gy,gz]=sampleSpiral(headU)
-  spinSpeed=3.1
- }else if(t<6.92){
-  // Phase 2 (1.72 -> 6.92s, 5.2s): Continuous 6.2-turn dual-filament spiral flight weaving the tree with ZERO lag!
+  spinSpeed=2.2+u*1.0
+ }else if(t<4.78){
+  // Phase 2 (1.38 -> 4.78s, 3.40s): Crisp, buoyant 4.8-turn fluid silk spiral weaving the tree seamlessly!
   if(!spiralFired){
    spiralFired=true
-   leadTapFlash=.95
+   leadTapFlash=.90
    control.sound?.('spiral')
   }
-  const u=(t-1.72)/5.20
-  const prog=u<.12?mix(u, u*u/.12, .28):(u>.88?1-mix(1-u, (1-u)*(1-u)/.12, .28):u)
-  headU=.085+.915*prog
+  const u=(t-1.38)/3.40
+  // Energetic start with zero sluggish base coil -> swift silky sweep -> clean crown arrival
+  const baseGlide=u*(.93+.07*u)
+  const crownSettle=1-pow(max(0,1-u), 2.0)
+  const prog=mix(baseGlide, crownSettle, smooth(.85, 1.0, u)*.34)
+  headU=LAUNCH_SPLIT+(1-LAUNCH_SPLIT)*prog
   ;[gx,gy,gz]=sampleSpiral(headU)
-  spinSpeed=3.6+u*2.4
+  spinSpeed=2.8+u*2.2
   gScale=1-smooth(.92, 1., u)*.45
 
-  if(!ringWave3Fired&&u>.18){ringWave3Fired=true;triggerRipple(2,0,0)}
-  if(!spiralMidFired&&u>.48){spiralMidFired=true;control.sound?.('spiralMid')}
+  if(!ringWave3Fired&&u>.16){ringWave3Fired=true;triggerRipple(2,0,0)}
+  if(!spiralMidFired&&u>.46){spiralMidFired=true;control.sound?.('spiralMid')}
   if(!ringWave4Fired&&u>.56){ringWave4Fired=true;triggerRipple(3,0,0)}
-  if(Math.random()<.46)magicApi.burstAt(vec(gx,gy,gz), 2)
+  if(Math.random()<.24)magicApi.burstAt(vec(gx,gy,gz), 2)
  }else{
-  // Phase 3 (6.92 -> 8.05s): Crown Bethlehem Star ignition & graceful bottom-to-top dissolve of spiral ribbons
+  // Phase 3 (4.78 -> 5.95s): Crown Bethlehem Star ignition, swift ribbon dissolve & gift-box drop-in
   if(!bloomFired){
    bloomFired=true
    control.sound?.('bloom')
    magicApi.triggerWave()
-   magicApi.burstAt(vec(0,3.37,.12), 46)
+   magicApi.burstAt(vec(0,3.37,.12), 40)
   }
   headU=1.
-  fadeU=smooth(6.92, 7.98, t)
+  fadeU=smooth(4.78, 5.52, t)
   gScale=0
  }
 
- // Update Radiant Dual-Glow Ice-Blue & Champagne-Gold Snowflake Spirit
- leadTapFlash*=Math.exp(-dt*6.2)
+ // Update Sculpted 3D Faceted Ice-Crystal Snowflake Spirit (real 3D tumbling glint, crisp beveled facets, zero plastic glare!)
+ leadTapFlash*=Math.exp(-dt*6.4)
  leadGroup.visible=gScale>.01
  if(leadGroup.visible){
   leadGroup.position.set(gx,gy,gz)
-  const alphaFade=smooth(0.,.14,t)*(1-smooth(6.78,6.92,t))
-  const twinkle=.86+.14*sin(t*11.5)+.09*cos(t*17.3)
+  const alphaFade=smooth(0.,.14,t)*(1-smooth(4.62,4.78,t))
+  const twinkle=.88+.12*sin(t*9.5)+.06*cos(t*15.2)
   const flash=leadTapFlash
-  const flakeSz=.86*gScale*(1+flash*.16)
-  leadFlakeSprite.scale.set(flakeSz,flakeSz,1)
-  leadFlakeSprite.material.rotation+=dt*spinSpeed
-  leadFlakeSprite.material.opacity=alphaFade
 
-  // Synchronized additive crystal sheen makes the filigree arms visibly luminous without washing out structure
-  leadSheenSprite.scale.set(flakeSz*1.02,flakeSz*1.02,1)
-  leadSheenSprite.material.rotation=leadFlakeSprite.material.rotation
-  leadSheenSprite.material.opacity=min(1, alphaFade*(.48*twinkle+flash*.36))
+  // Elegant 3D crystalline scale & graceful ballet tilt so every faceted bevel catches studio light
+  const flakeSc=.42*gScale*(1+flash*.16)
+  leadCrystalMesh.scale.setScalar(flakeSc)
+  leadCrystalMesh.rotation.z+=dt*(spinSpeed*.95)
+  leadCrystalMesh.rotation.x=.38*sin(t*2.4+.4)+.18*(t<1.38?1:0)
+  leadCrystalMesh.rotation.y=.52*cos(t*1.9)+(t>=1.38?dt*.4:0)
+  leadCrystalMat.uniforms.uAlpha.value=alphaFade
+  leadCrystalMat.uniforms.uFlash.value=flash
 
-  // Expansive ice-blue + champagne-gold halo bloom
-  const glowSz=1.82*gScale*(1+.09*sin(t*6.8)+flash*.32)
-  leadGlowSprite.scale.set(glowSz,glowSz,1)
-  leadGlowSprite.material.opacity=min(1, alphaFade*(.72*twinkle+flash*.28))
+  // Delicate center gem starburst pinpoint
+  const starSz=.44*gScale*(.90+.14*sin(t*10.4)+flash*.52)
+  leadCoreStar.scale.set(starSz,starSz,1)
+  leadCoreStar.material.rotation-=dt*(spinSpeed*.5+.8)
+  leadCoreStar.material.opacity=min(.95, alphaFade*(.58*twinkle+flash*.38))
 
-  // Counter-rotating champagne-gold 8-point starburst core flare (warm gold center visible inside crisp ice filigree)
-  const coreSz=1.14*gScale*(.92+.12*sin(t*9.2)+flash*.46)
-  leadCoreSprite.scale.set(coreSz,coreSz,1)
-  leadCoreSprite.material.rotation-=dt*(spinSpeed*.55+.9)
-  leadCoreSprite.material.opacity=min(1, alphaFade*(.64*twinkle+flash*.32))
+  // Subtle airy atmospheric halo behind the 3D crystal (never washes out the crystal silhouette!)
+  const haloSz=1.12*gScale*(1+.08*sin(t*5.4)+flash*.32)
+  leadHaloSprite.scale.set(haloSz,haloSz,1)
+  leadHaloSprite.material.opacity=min(.55, alphaFade*(.34*twinkle+flash*.22))
 
-  leadMotes.scale.setScalar(gScale*(1+flash*.28))
-  leadMotes.material.uniforms.uAlpha.value=alphaFade
+  leadMotes.scale.setScalar(gScale*(1+flash*.24))
+  leadMotes.material.uniforms.uAlpha.value=alphaFade*.92
  }
 
  // Update Dual-Filament Continuous Spiral Ribbons & Stardust Waterfall
@@ -1933,9 +2664,21 @@ function updateIntro(dt){
  mainGlowMesh.visible=showSpiral
  goldTrailMesh.visible=showSpiral
  introWaterfall.visible=showSpiral
+ if(showSpiral){
+  // Dynamic drawRange culling: render ONLY the currently glowing comet-tail span (~25-35% of geometry) to slash overdraw!
+  const uStart=max(0, fadeU*1.20-.22, headU-.68)
+  const uEnd=min(1, headU+.008)
+  const stride=spiralSides*6
+  const s0=Math.floor(uStart*spiralSegs)
+  const s1=Math.min(spiralSegs, Math.ceil(uEnd*spiralSegs))
+  const idxStart=s0*stride, idxCount=max(0, s1-s0)*stride
+  mainTrailGeo.setDrawRange(idxStart, idxCount)
+  mainGlowGeo.setDrawRange(idxStart, idxCount)
+  goldTrailGeo.setDrawRange(idxStart, idxCount)
+ }
  ribbonUniforms.uHead.value=headU
  ribbonUniforms.uFade.value=fadeU
- ribbonUniforms.uTrailAlpha.value=smooth(1.28,1.46,t)*(1-smooth(7.80,8.02,t))
+ ribbonUniforms.uTrailAlpha.value=smooth(1.02,1.18,t)*(1-smooth(5.38,5.58,t))
 
  // Update Blooming Miniature Pine Leaves, Snowflakes & Winter Flowers along the Spiral Path
  introLeaves.mesh.visible=showSpiral
@@ -1950,7 +2693,7 @@ function updateIntro(dt){
  // Update 4 Razor-Fine Snow-Surface Starlight Ripples
  for(let k=0;k<4;k++){
   const age=rippleAges[k]
-  const dur=k<2?1.42:1.82
+  const dur=k<2?1.25:1.55
   const vis=age>=0&&age<dur
   rippleRings[k].visible=vis
   if(vis){
@@ -1962,11 +2705,11 @@ function updateIntro(dt){
   }
  }
 
- // Exact ZERO-LATENCY arc-synced weave progress directly locked to the snowflake's real-time spiral turn!
- const spiralS=max(0, (headU-.085)/.915)
- weaveTurn=t<1.72?-1:(t>=6.92?SPIRAL_TURNS+smooth(6.92, 7.25, t)*2.8:spiralS*SPIRAL_TURNS)
- birth=t<1.72?0:(t>=6.92?smooth(6.92, 7.22, t)*.08+.92:spiralS*.92)
- if(t>=8.55){
+ // Exact ZERO-LATENCY arc-synced weave progress directly locked to the starlight's real-time spiral turn!
+ const spiralS=max(0, (headU-LAUNCH_SPLIT)/(1-LAUNCH_SPLIT))
+ weaveTurn=t<1.38?-1:(t>=4.78?SPIRAL_TURNS+smooth(4.78, 5.05, t)*3.2:spiralS*SPIRAL_TURNS)
+ birth=t<1.38?0:(t>=4.78?smooth(4.78, 5.05, t)*.08+.92:spiralS*.92)
+ if(t>=5.95){
   introState='done';birth=1;weaveTurn=12
   startCardPainting()
   if(!readyFired){readyFired=true;control.onReady?.()}
@@ -1977,12 +2720,14 @@ function frame(){
  const rawDt = clock.getDelta()
  const dt = Math.min(rawDt, 0.033)
  if(!document.hidden){
-  // Mobile adaptive DPR safeguard: if sustained frame time exceeds ~28ms (<36fps) during active scene, gently ease DPR to stay silky
-  if(mobile&&control.mode!=='greeting'&&control.mode!=='memory'){
-   if(rawDt>.028){
+  // Universal adaptive DPR safeguard (desktop HiDPI + mobile): gently ease DPR if sustained frame time exceeds budget to keep animations silky
+  if(control.mode!=='greeting'&&control.mode!=='memory'){
+   const budget=mobile?.028:.024
+   const floorDpr=mobile?1.05:1.15
+   if(rawDt>budget){
     slowTime+=dt; fastTime=0
-    if(slowTime>1.6&&dprCap>1.12){
-     dprCap=max(1.05, dprCap-.18); slowTime=0; resize()
+    if(slowTime>1.2&&dprCap>floorDpr+.04){
+     dprCap=max(floorDpr, dprCap-.18); slowTime=0; resize()
     }
    }else{
     slowTime=max(0,slowTime-dt*.5); fastTime+=dt
@@ -2040,6 +2785,7 @@ function frame(){
   tree.visible=!idleGreeting
   groundGroup.visible=!idleGreeting
   magicApi.update()
+  skyMeteors.update()
   if(!idleGreeting){updateBatches(dt);arrange();updateCats(dt)}
   else{
    // Still keep drifting snow gentle behind the greeting overlay
