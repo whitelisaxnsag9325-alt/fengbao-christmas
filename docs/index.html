@@ -34,7 +34,14 @@
 <button id="expand"><svg><use href="#orbit"/></svg><span>绽放星河</span></button>
 <button id="wish"><svg><use href="#mail"/></svg>圣诞祝福</button>
 </nav>
-<div id="cue" aria-live="polite" aria-hidden="true"><span class="cue-ico" aria-hidden="true"></span><span class="cue-txt"></span></div>
+<div id="cue-gift" class="spatial-cue" aria-live="polite" aria-hidden="true">
+ <span class="cue-copy"><strong>轻触礼盒</strong><em>Tap a gift</em></span>
+ <svg class="cue-arc" viewBox="0 0 46 34" aria-hidden="true"><path class="arc-line" d="M6 6 Q24 10 35 27"/><path class="arc-tip" d="M30 24 L36 28 L38 21"/><path class="arc-star" d="m40 29 .9 2.3 2.3.9-2.3.9-.9 2.3-.9-2.3-2.3-.9 2.3-.9Z"/></svg>
+</div>
+<div id="cue-tree" class="spatial-cue" aria-live="polite" aria-hidden="true">
+ <span class="tap-beacon" aria-hidden="true"><i class="r1"></i><i class="r2"></i><svg viewBox="0 0 24 24"><path d="m12 2 2 6.6L20.6 10.6 14 12.6 12 19.2l-2-6.6-6.6-2 6.6-2Z"/></svg></span>
+ <span class="cue-copy"><strong>双击圣诞树</strong><em>Double-tap for memories</em></span>
+</div>
 <section id="viewer" aria-label="回忆相册" aria-hidden="true">
 <figure id="detail"><div class="hs-corners" aria-hidden="true"></div><div class="photo-frame"><img alt="回忆照片" draggable="false"></div><figcaption id="caption"></figcaption></figure>
 <nav class="glass" id="pages"><button id="prev" aria-label="上一张"><svg><use href="#back"/></svg></button><span id="page"></span><button id="next" aria-label="下一张"><svg style="transform:rotate(180deg)"><use href="#back"/></svg></button><button id="exit" aria-label="关闭"><svg><use href="#close"/></svg></button></nav>

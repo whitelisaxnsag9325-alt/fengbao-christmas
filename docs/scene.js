@@ -654,12 +654,13 @@ function updateBatches(dt=.016){
  // Playful periodic tease on one front-facing closed gift box (gentle wiggle + lid peeks a crack spilling warm gold light!)
  if(introState==='done'&&exp<.12&&greet<.1){
   giftTeaseAge+=dt
-  if(giftTeaseAge>1.95){
+  const teaseDur=hasOpenedAnyGift?1.90:2.35
+  if(giftTeaseAge>teaseDur){
    giftTeaseIdx=-1
    nextGiftTeaseAt-=dt
    if(nextGiftTeaseAt<=0){
-    teaseGiftBox()
-    nextGiftTeaseAt=hasOpenedAnyGift?8.6:4.2
+    teaseGiftBox(!hasOpenedAnyGift)
+    nextGiftTeaseAt=hasOpenedAnyGift?11.0:2.2
    }
   }
  }else{
@@ -691,14 +692,15 @@ function updateBatches(dt=.016){
 
   // Compute playful tease wiggle & lid peek crack for the active teaser box
   let teasePeek=0, teaseWigX=0, teaseWigZ=0, teaseHop=0
-  if(i===giftTeaseIdx&&g.openTarget<.05&&giftTeaseAge<1.90){
-   const u=giftTeaseAge/1.90
+  const teaseDur=hasOpenedAnyGift?1.90:2.35
+  if(i===giftTeaseIdx&&g.openTarget<.05&&giftTeaseAge<teaseDur){
+   const u=giftTeaseAge/teaseDur
    const env=sin(u*PI)
-   teaseWigZ=sin(u*TAU*3.5)*.095*env
-   teaseWigX=cos(u*TAU*2.5)*.045*env
-   teaseHop=max(0,sin(u*TAU*2.0))*.055*env
-   // Smooth curious lid crack from u=0.14..0.88 letting warm gold spill out
-   teasePeek=sin(min(1,max(0,(u-.12)/.76))*PI)*.25
+   teaseWigZ=sin(u*TAU*3.5)*.105*env
+   teaseWigX=cos(u*TAU*2.5)*.05*env
+   teaseHop=max(0,sin(u*TAU*2.0))*.065*env
+   // Smooth curious lid crack letting warm champagne gold spill out
+   teasePeek=sin(min(1,max(0,(u-.10)/.80))*PI)*.28
   }
 
   const gx=mix(g.p[0],g.b[0]*narrow,exp)
@@ -1561,23 +1563,41 @@ function openGiftBox(idx){
 function triggerCardHint(){
  cardHintAge=0
 }
-function teaseGiftBox(){
- if(introState!=='done'||exp>.15||greet>.1)return
- // Pick a front-facing closed gift box (preferring ones closer to the viewer)
+let lastCueGiftIdx=4
+function teaseGiftBox(preferFront=false){
+ if(introState!=='done'||exp>.15||greet>.1)return -1
+ // Pick a front-facing closed gift box (preferring prominent front-row boxes for the initial gift cue)
  const candidates=[]
  for(let i=0;i<giftEntries.length;i++){
   const g=giftEntries[i]
   if(g.openTarget>.05||!g.group.visible||i===giftTeaseIdx)continue
   const wp=vec(g.p[0],g.p[1],g.p[2]).applyMatrix4(groundGroup.matrixWorld)
-  if(wp.z>-.25)candidates.push(i)
+  if(wp.z>(preferFront?.35:-.25))candidates.push(i)
  }
  const pool=candidates.length?candidates:giftEntries.filter(g=>g.openTarget<.05).map(g=>g.i)
- if(!pool.length)return
+ if(!pool.length)return -1
  giftTeaseIdx=pool[Math.floor(Math.random()*pool.length)]
+ lastCueGiftIdx=giftTeaseIdx
  giftTeaseAge=0
  const g=giftEntries[giftTeaseIdx]
  const wp=vec(g.p[0],g.p[1]+.42*g.s,g.p[2]+.18*g.s).applyMatrix4(groundGroup.matrixWorld)
- magicApi.burstAt(wp, 9)
+ magicApi.burstAt(wp, 10)
+ return giftTeaseIdx
+}
+// Project real-time 3D screen anchor points so Gift Cue and Tree Double-Tap Cue stay spatially separated and never overlap!
+function cueAnchor(kind){
+ const wp=vec()
+ if(kind==='gift'){
+  const idx=(giftTeaseIdx>=0&&giftTeaseIdx<giftEntries.length)?giftTeaseIdx:lastCueGiftIdx
+  const g=giftEntries[idx]||giftEntries[4]
+  wp.set(g.p[0], g.p[1]+(portrait?-.18:.68)*g.s, g.p[2]).applyMatrix4(groundGroup.matrixWorld).project(camera)
+  const sx=(wp.x*.5+.5)*width
+  const sy=(-.5*wp.y+.5)*height
+  return {x:sx, y:sy, side:wp.x>=0?'right':'left'}
+ }
+ // Upper-right starry sky triangle beside the slender upper canopy — 100% clear of foliage, gifts, and floating words!
+ wp.set(portrait?1.08:1.58, portrait?1.98:1.25, .38).applyMatrix4(stageRoot.matrixWorld).project(camera)
+ return {x:(wp.x*.5+.5)*width, y:(-.5*wp.y+.5)*height, side:'right'}
 }
 function petCat(catRef){
  return roamingCats.petCat(catRef)
@@ -1591,14 +1611,16 @@ function hit(x,y){
  if(introState!=='done')return null
  ray.setFromCamera({x:2*x/width-1,y:1-2*y/height},camera)
  if(!control.galaxy&&exp<.25){
+  // In Compact Mode: single-tap interacts ONLY with cats & gift boxes; photos strictly require double-tapping the tree to bloom Galaxy Mode!
   const ch=ray.intersectObjects(roamingCats.getHitMeshes(),false).find(h=>h.object.visible)
   if(ch)return {type:'pet',cat:ch.object.userData.catRef}
- }
- const cardHit=ray.intersectObjects(cards,false).find(h=>h.object.visible)
- if(cardHit)return {type:'card',index:cardHit.object.userData.i}
- if(!control.galaxy&&exp<.25){
   const gh=ray.intersectObjects(giftHits,false).find(h=>h.object.parent.visible)
   if(gh)return {type:'gift',index:gh.object.userData.giftIndex}
+  return null
+ }
+ if(control.galaxy&&exp>.35){
+  const cardHit=ray.intersectObjects(cards,false).find(h=>h.object.visible)
+  if(cardHit)return {type:'card',index:cardHit.object.userData.i}
  }
  return null
 }
@@ -1700,7 +1722,7 @@ function resetIntroFlags(){
  introTime=0; birth=0; weaveTurn=-1; leadTapFlash=0
  tap1Fired=false; tap2Fired=false; spiralFired=false; spiralMidFired=false; bloomFired=false; readyFired=false
  ringWave3Fired=false; ringWave4Fired=false
- cardHintAge=99; giftTeaseIdx=-1; giftTeaseAge=99; nextGiftTeaseAt=3.4
+ cardHintAge=99; giftTeaseIdx=-1; giftTeaseAge=99; nextGiftTeaseAt=1.2
  for(const g of giftEntries){g.landBurst=false;g.openTarget=0;g.openAmt=0;g.closeAt=-1}
  for(let k=0;k<4;k++){rippleAges[k]=5;rippleOrigins[k][0]=0;rippleOrigins[k][1]=0}
  ribbonUniforms.uHead.value=0; ribbonUniforms.uFade.value=0; ribbonUniforms.uTrailAlpha.value=1
@@ -2040,7 +2062,7 @@ function frame(){
 frame()
 
 return {
- hit,origin,addCard,prepareIntro,startIntro,openGiftBox,petCat,triggerCardHint,teaseGiftBox,
+ hit,origin,addCard,prepareIntro,startIntro,openGiftBox,petCat,triggerCardHint,teaseGiftBox,cueAnchor,
  stats:()=>({draws:renderer.info.render.calls,triangles:renderer.info.render.triangles,points:renderer.info.render.points,dpr:ratio,mobile,expansion:exp,zoom,angle,autoSpin,introState,birth,cats:roamingCats.count()})
 }
 }
