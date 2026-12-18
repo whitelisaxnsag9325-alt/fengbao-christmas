@@ -1517,23 +1517,81 @@ function drawMiniHeartstopperDoodle(ctx,kind,x1,x2,y){
  ctx.restore()
 }
 
-// Deferred staggered photo-card painter: tree cards show instant blue-gold starlight silhouettes immediately,
-// then decode & upload individual Polaroid canvases ONLY after the intro finishes (zero startup/intro stutter in WeChat!)
-const cardTasks=[]
-let cardPaintStarted=false
-function paintNextCard(){
- if(!cardTasks.length)return
- const run=cardTasks.shift()
- run().finally(()=>{
-  if(!cardTasks.length)return
-  const gap=control.galaxy?24:(mobile?140:60)
-  setTimeout(paintNextCard, gap)
+// Multi-source CORS-safe image loader (local direct on localhost; same-origin + fast CDN mirror racing online so 5G never stalls!)
+const PHOTO_IS_LOCAL=/^(localhost|127\.0\.0\.1|\[::1\])$/i.test(location.hostname)||location.protocol==='file:'
+const PHOTO_MIRRORS=[
+ 'https://fastly.jsdelivr.net/gh/whitelisaxnsag9325-alt/fengbao-christmas@main/docs/',
+ 'https://gcore.jsdelivr.net/gh/whitelisaxnsag9325-alt/fengbao-christmas@main/docs/',
+ 'https://jsd.onmicrosoft.cn/gh/whitelisaxnsag9325-alt/fengbao-christmas@main/docs/'
+]
+function loadImageUrl(url,crossOrigin=false,timeoutMs=6500){
+ return new Promise((resolve,reject)=>{
+  const img=new Image()
+  if(crossOrigin)img.crossOrigin='anonymous'
+  img.decoding='async'
+  let done=false
+  const finish=(ok)=>{
+   if(done)return
+   done=true; clearTimeout(timer); img.onload=img.onerror=null
+   if(ok&&img.naturalWidth>0)resolve(img)
+   else reject(new Error('img load failed'))
+  }
+  const timer=setTimeout(()=>finish(false),timeoutMs)
+  img.onload=()=>{
+   if(img.decode)img.decode().then(()=>finish(true),()=>finish(img.naturalWidth>0))
+   else finish(true)
+  }
+  img.onerror=()=>finish(false)
+  img.src=url
  })
 }
+async function loadPhotoFast(relSrc,timeoutMs=7500){
+ if(PHOTO_IS_LOCAL)return loadImageUrl(relSrc,false,timeoutMs)
+ const clean=relSrc.replace(/^\.\//,'')
+ const t1=[
+  loadImageUrl(relSrc,false,timeoutMs),
+  loadImageUrl(PHOTO_MIRRORS[0]+clean,true,timeoutMs)
+ ]
+ let fbTimer=null
+ const fb=new Promise((resolve,reject)=>{
+  fbTimer=setTimeout(()=>{
+   Promise.any([
+    loadImageUrl(PHOTO_MIRRORS[1]+clean,true,timeoutMs),
+    loadImageUrl(PHOTO_MIRRORS[2]+clean,true,timeoutMs)
+   ]).then(resolve,reject)
+  },1800)
+ })
+ try{
+  return await Promise.race([
+   Promise.any([...t1, fb]),
+   new Promise((_,rej)=>setTimeout(()=>rej(new Error('photo timeout')),timeoutMs+2500))
+  ])
+ }finally{
+  clearTimeout(fbTimer)
+ }
+}
+
+// Concurrent ultra-light thumbnail painter (14 thumbs total ~215KB!): 3-way concurrency prevents any single slow request from blocking the other 13 cards!
+const cardTasks=[]
+let cardPaintStarted=false, cardActive=0
+const thumbCache=window.__thumbCache||(window.__thumbCache={})
+function pumpCardQueue(){
+ const limit=control.galaxy?4:3
+ while(cardActive<limit&&cardTasks.length){
+  const run=cardTasks.shift()
+  cardActive++
+  run().finally(()=>{
+   cardActive--
+   if(!cardTasks.length)return
+   const gap=control.galaxy?12:(mobile?45:25)
+   setTimeout(pumpCardQueue, gap)
+  })
+ }
+}
 function startCardPainting(){
- if(cardPaintStarted)return
+ if(cardPaintStarted){pumpCardQueue();return}
  cardPaintStarted=true
- paintNextCard()
+ pumpCardQueue()
 }
 function addCard(entry,i){
  const cw=mobile?256:384, ch=mobile?366:550, sc=cw/384
@@ -1555,11 +1613,14 @@ function addCard(entry,i){
  // Ready immediately so gilded starlight silhouettes appear during intro without waiting for image decode!
  card.userData={i,ready:true,painted:false,uniforms}
  cards.push(card)
+ const thumbSrc=entry.src.replace('/photos/','/photos/thumbs/')
  cardTasks.push(async()=>{
-  const image=new Image();image.decoding='async';image.src=entry.src
   try{
-   await image.decode()
-   try{await document.fonts.load('500 40px Caveat')}catch{}
+   let image
+   try{image=await loadPhotoFast(thumbSrc,5500)}
+   catch{image=await loadPhotoFast(entry.src,7500)}
+   thumbCache[i]=image
+   try{await Promise.race([document.fonts.load('500 40px Caveat'),new Promise(r=>setTimeout(r,350))])}catch{}
    const sw=image.naturalWidth,sh=image.naturalHeight
    if(sw/sh>1.48){
     ctx.fillStyle='#f3efe8';ctx.fillRect(17,17,350,338)
@@ -1574,7 +1635,7 @@ function addCard(entry,i){
    drawMiniHeartstopperDoodle(ctx,entry.doodle||'leaves',34,350,399)
    ctx.fillStyle=clip;ctx.fillRect(170,-23,44,59);ctx.fillStyle='#704018';ctx.fillRect(170,4,44,5)
    tex.needsUpdate=true;card.userData.painted=true
-  }catch{control.error('部分照片未能载入，请检查 photos 目录')}
+  }catch{control.error('部分照片网络加载较慢，点击可重试')}
  })
 }
 album.forEach(addCard)

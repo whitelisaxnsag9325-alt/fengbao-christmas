@@ -10,7 +10,7 @@ class Site(SimpleHTTPRequestHandler):
         p=Path(self.translate_path(self.path)).resolve()
         if p==HERE:
             self.path='/index.html'
-        elif not (p.is_file() and (p.parent in (HERE/'photos',HERE/'vendor',HERE/'cats')
+        elif not (p.is_file() and (p.parent in (HERE/'photos',HERE/'photos'/'thumbs',HERE/'vendor',HERE/'cats')
                 or p.parent==HERE and p.name in {'index.html','album.js','app.js','scene.js','cats.js','style.css','christmas.mp3'})):
             self.send_error(404)
             return None

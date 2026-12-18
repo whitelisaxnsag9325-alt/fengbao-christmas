@@ -100,22 +100,70 @@ function toggle(){
  }
 }
 $('#expand').onclick=toggle
-// Keep a three-photo decoding window. A late load can never replace a newer selection.
+// Keep a three-photo decoding window with multi-source CDN racing & instant thumbnail preview (never hangs on "…"!)
 const nearby=new Map()
 const wrap=i=>(i%album.length+album.length)%album.length
 let requested=0,revision=0
+const APP_IS_LOCAL=/^(localhost|127\.0\.0\.1|\[::1\])$/i.test(location.hostname)||location.protocol==='file:'
+const APP_PHOTO_MIRRORS=[
+ 'https://fastly.jsdelivr.net/gh/whitelisaxnsag9325-alt/fengbao-christmas@main/docs/',
+ 'https://gcore.jsdelivr.net/gh/whitelisaxnsag9325-alt/fengbao-christmas@main/docs/',
+ 'https://jsd.onmicrosoft.cn/gh/whitelisaxnsag9325-alt/fengbao-christmas@main/docs/'
+]
+function loadImgOne(url,alt,timeoutMs=7500){
+ return new Promise((resolve,reject)=>{
+  const img=new Image()
+  img.alt=alt;img.draggable=false;img.decoding='async'
+  let done=false
+  const finish=(ok)=>{
+   if(done)return
+   done=true;clearTimeout(timer);img.onload=img.onerror=null
+   if(ok&&img.naturalWidth>0)resolve(img)
+   else reject(new Error('load failed'))
+  }
+  const timer=setTimeout(()=>finish(false),timeoutMs)
+  img.onload=()=>{
+   if(img.decode)img.decode().then(()=>finish(true),()=>finish(img.naturalWidth>0))
+   else finish(true)
+  }
+  img.onerror=()=>finish(false)
+  img.src=url
+ })
+}
+async function loadPhotoWithMirrors(relSrc,alt,timeoutMs=8000){
+ if(APP_IS_LOCAL)return loadImgOne(relSrc,alt,timeoutMs)
+ const clean=relSrc.replace(/^\.\//,'')
+ const t1=[
+  loadImgOne(relSrc,alt,timeoutMs),
+  loadImgOne(APP_PHOTO_MIRRORS[0]+clean,alt,timeoutMs)
+ ]
+ let fbTimer=null
+ const fb=new Promise((resolve,reject)=>{
+  fbTimer=setTimeout(()=>{
+   Promise.any([
+    loadImgOne(APP_PHOTO_MIRRORS[1]+clean,alt,timeoutMs),
+    loadImgOne(APP_PHOTO_MIRRORS[2]+clean,alt,timeoutMs)
+   ]).then(resolve,reject)
+  },1800)
+ })
+ try{
+  return await Promise.race([
+   Promise.any([...t1,fb]),
+   new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),timeoutMs+2500))
+  ])
+ }finally{
+  clearTimeout(fbTimer)
+ }
+}
 function preparePhoto(i){
  if(nearby.has(i))return nearby.get(i)
- const img=new Image()
- img.alt=album[i].title;img.draggable=false;img.decoding='async'
- const ready=new Promise((resolve,reject)=>{
-  img.onload=async()=>{
-   try{await img.decode()}catch{if(!img.naturalWidth){reject();return}}
-   resolve(img)
-  }
-  img.onerror=reject;img.src=album[i].src
- }).catch(()=>{nearby.delete(i);return null})
+ const ready=loadPhotoWithMirrors(album[i].src,album[i].title,8500).catch(()=>{nearby.delete(i);return null})
  nearby.set(i,ready);return ready
+}
+function clonePreviewImg(srcImg,alt){
+ const el=new Image()
+ el.alt=alt;el.draggable=false;el.src=srcImg.src
+ return el
 }
 function warm(i){
  const keep=[i,wrap(i+1),wrap(i-1)]
@@ -182,14 +230,7 @@ function renderHeartstopperCaption(item){
  void detail.offsetWidth
  detail.classList.add('hs-active')
 }
-async function showPage(i,dir=0){
- const token=++revision
- requested=wrap(i)
- const next=requested
- warm(next)
- const img=await preparePhoto(next)
- if(token!==revision||control.mode!=='memory'||flight==='out')return
- if(!img){requested=index;tell('照片加载失败，请重试');if(detail.hidden)close();return}
+function applyPolaroidView(next,img,dir,animateIn=true){
  index=next;control.hiddenCard=index
  const item=album[index],aspect=item.w/item.h
  const pad=Math.min(innerWidth*.034,innerHeight*.022,22)
@@ -203,14 +244,55 @@ async function showPage(i,dir=0){
  img.style.height=Math.round(imgH)+'px'
  img.style.margin='0 auto'
  detail.querySelector('.photo-frame img').replaceWith(img)
- renderHeartstopperCaption(item)
- $('#page').textContent=(index+1)+' / '+album.length
- detail.hidden=false
- if(dir){
-  fly=1;flight=null;slide={offset:dir*Math.min(innerWidth*.22,135),k:1}
-  effect('page')
- }else{fly=0;flight='in';slide=null}
- dragX=0;animate(0)
+ if(animateIn){
+  renderHeartstopperCaption(item)
+  $('#page').textContent=(index+1)+' / '+album.length
+  detail.hidden=false
+  if(dir){
+   fly=1;flight=null;slide={offset:dir*Math.min(innerWidth*.22,135),k:1}
+   effect('page')
+  }else{fly=0;flight='in';slide=null}
+  dragX=0;animate(0)
+ }
+}
+async function showPage(i,dir=0){
+ const token=++revision
+ requested=wrap(i)
+ const next=requested
+ warm(next)
+ const fullPromise=preparePhoto(next)
+
+ // Instant preview: if full photo isn't already in memory within 120ms, pop the Polaroid immediately with cached/fast thumbnail!
+ let showedPreview=false
+ const cachedThumb=window.__thumbCache?.[next]
+ const fastFull=await Promise.race([fullPromise, new Promise(r=>setTimeout(()=>r('wait'), cachedThumb?90:240))])
+ if(token!==revision||control.mode!=='memory'||flight==='out')return
+ if(fastFull&&fastFull!=='wait'){
+  applyPolaroidView(next,fastFull,dir,true)
+  return
+ }
+ if(cachedThumb){
+  applyPolaroidView(next,clonePreviewImg(cachedThumb,album[next].title),dir,true)
+  showedPreview=true
+ }else{
+  const thumbSrc=album[next].src.replace('/photos/','/photos/thumbs/')
+  const quickThumb=await loadPhotoWithMirrors(thumbSrc,album[next].title,4500).catch(()=>null)
+  if(token!==revision||control.mode!=='memory'||flight==='out')return
+  if(quickThumb){
+   if(!window.__thumbCache)window.__thumbCache={}
+   window.__thumbCache[next]=quickThumb
+   applyPolaroidView(next,clonePreviewImg(quickThumb,album[next].title),dir,true)
+   showedPreview=true
+  }
+ }
+ // Silently upgrade to full 1200px HD photo as soon as it finishes downloading
+ const fullImg=await fullPromise
+ if(token!==revision||control.mode!=='memory'||flight==='out')return
+ if(fullImg){
+  applyPolaroidView(next,fullImg,dir,!showedPreview)
+ }else if(!showedPreview){
+  requested=index;tell('照片加载较慢，请轻触重试');if(detail.hidden)close()
+ }
 }
 function openMemory(i){
  if(!album.length||!scene)return
