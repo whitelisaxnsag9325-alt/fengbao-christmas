@@ -174,11 +174,9 @@ function renderHeartstopperCaption(item){
  const theme=HS_THEMES[item.doodle]||HS_THEMES.leaves
  detail.style.setProperty('--hs-pill',theme.pill)
  detail.style.setProperty('--hs-ink',theme.ink)
- const parts=item.title.split('·')
- const textHtml=parts.length>1
-  ?`<span class="hs-date">${escapeHtml(parts[0].trim())}</span><span class="hs-phrase">${escapeHtml(parts.slice(1).join('·').trim())}</span>`
-  :`<span class="hs-phrase">${escapeHtml(item.title)}</span>`
- $('#caption').innerHTML=`<div class="hs-line">${theme.left}<span class="hs-text">${textHtml}</span>${theme.right}</div><svg class="hs-underline" viewBox="0 0 260 14" preserveAspectRatio="none" aria-hidden="true"><path d="${theme.underline}"/></svg>`
+ // Quiet, static date header above the photo; lively Heartstopper illustrated phrase below
+ $('#photo-date').textContent=item.date||''
+ $('#caption').innerHTML=`<div class="hs-line">${theme.left}<span class="hs-text"><span class="hs-phrase">${escapeHtml(item.title)}</span></span>${theme.right}</div><svg class="hs-underline" viewBox="0 0 260 14" preserveAspectRatio="none" aria-hidden="true"><path d="${theme.underline}"/></svg>`
  detail.querySelector('.hs-corners').innerHTML=theme.corners.map(c=>`<div class="hs-doodle ${c.pos}" style="--hs-delay:${c.delay};--hs-dur:${c.dur};--hs-rot:${c.rot};--hs-fx:${c.fx};--hs-fy:${c.fy};--hs-dx:${c.dx};--hs-dy:${c.dy}">${c.svg}</div>`).join('')
  detail.classList.remove('hs-active')
  void detail.offsetWidth
