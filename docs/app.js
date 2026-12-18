@@ -7,7 +7,7 @@ function tell(text){
  clearTimeout(notice);notice=setTimeout(()=>$('#toast').style.opacity=0,3000)
 }
 let scene,index=0,lastTap=null,fly=0,flight=null,slide=null,dragX=0,entered=false,fadeTimer=null
-let cueTimer=null,cueDelay=null,activeCue=null,hasOpenedGift=false,hasExpandedTree=false,treeCueShown=false
+let cueTimer=null,cueDelay=null,activeCue=null,hasOpenedGift=false,hasExpandedTree=false
 const cueGiftEl=$('#cue-gift'), cueTreeEl=$('#cue-tree')
 function hideCues(){
  clearTimeout(cueTimer);clearTimeout(cueDelay);cueTimer=cueDelay=null
@@ -55,17 +55,15 @@ function showGiftCue(){
  cueGiftEl.classList.add('show'); cueGiftEl.setAttribute('aria-hidden','false')
 }
 function showTreeCue(){
- // Strictly unlocked ONLY AFTER the user has clicked at least one gift box!
- if(control.mode!=='compact'||!hasOpenedGift||hasExpandedTree||treeCueShown)return
+ // Strictly unlocked ONLY AFTER the user has clicked at least one gift box; stays gently visible until user expands the tree!
+ if(control.mode!=='compact'||!hasOpenedGift||hasExpandedTree)return
  hideCues()
- treeCueShown=true
  activeCue='tree'
  positionSpatialCue()
  cueTreeEl.classList.add('show'); cueTreeEl.setAttribute('aria-hidden','false')
  scene?.triggerCardHint?.()
  const btn=$('#expand')
  btn.classList.remove('cue-sheen');void btn.offsetWidth;btn.classList.add('cue-sheen')
- cueTimer=setTimeout(()=>{if(activeCue==='tree')hideCues()},6800)
 }
 const control={
  mode:'compact',galaxy:false,drag:false,speed:0,yaw:0,tilt:0,zoom:1,hiddenCard:-1,
@@ -74,6 +72,8 @@ const control={
   if(album.length)setTimeout(()=>warm(0),1200)
   if(control.mode==='compact'&&!hasOpenedGift){
    cueDelay=setTimeout(showGiftCue,420)
+  }else if(control.mode==='compact'&&hasOpenedGift&&!hasExpandedTree){
+   cueDelay=setTimeout(showTreeCue,420)
   }
  }
 }
@@ -229,7 +229,7 @@ function openGift(i){
  hasOpenedGift=true
  if(activeCue==='gift')hideCues()
  effect(res.kind==='peek'?'peek':'gift')
- if(firstGift&&!hasExpandedTree&&!treeCueShown){
+ if(firstGift&&!hasExpandedTree){
   clearTimeout(cueDelay)
   cueDelay=setTimeout(showTreeCue,1250)
  }
